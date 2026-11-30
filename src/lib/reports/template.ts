@@ -157,7 +157,14 @@ export function normalizeTemplate(raw: unknown): TemplateConfig {
 
 /** Nomor minggu dalam bulan untuk Senin tertentu (Minggu ke-1 = minggu yang memuat tanggal 1). */
 export function weekNumberOfMonth(monday: Date): number {
-  const first = new Date(monday.getFullYear(), monday.getMonth(), 1);
-  const offset = (first.getDay() + 6) % 7;
-  return Math.floor((monday.getDate() - 1 + offset) / 7) + 1;
+  const DAY = 86400000;
+  const mondayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
+  // Hari kerja (Senin–Jumat) pertama di bulan itu menandai minggu ke-1
+  const firstWork = new Date(monday.getFullYear(), monday.getMonth(), 1);
+  while (firstWork.getDay() === 0 || firstWork.getDay() === 6) firstWork.setDate(firstWork.getDate() + 1);
+  const diff = mondayOf(monday).getTime() - mondayOf(firstWork).getTime();
+  return Math.round(diff / (7 * DAY)) + 1;
 }
+
+/** Pelaporan logbook dimulai minggu ke-3 November 2026. Minggu sebelumnya tidak dihitung sebagai belum mengisi. */
+export const REPORTING_START = '2026-11-16';

@@ -6,12 +6,12 @@ import { createClient } from '@/lib/supabase/client';
 import { useToast } from '@/components/feedback/FeedbackProvider';
 import { PageHead, Skeleton, EmptyState } from '@/components/ui/Kit';
 import { ReportSheet, NAMES_ID, fmtLong, parseIso, toIso } from '@/components/reports/ReportSheet';
-import { DEFAULT_TEMPLATE, normalizeTemplate, weekNumberOfMonth, type TemplateConfig } from '@/lib/reports/template';
+import { DEFAULT_TEMPLATE, REPORTING_START, normalizeTemplate, type TemplateConfig } from '@/lib/reports/template';
 import type { Logbook, Mentor, Profile } from '@/types/database';
 
 type SavedTemplate = { id: string; name: string; config: TemplateConfig };
 type Period = { start: Date; end: Date; days: Date[]; label: string; kind: string; valid: boolean };
-type Week = { no: number; start: Date; end: Date; workdays: string[] };
+type Week = { no: number; start: Date; end: Date; workdays: string[]; beforeStart: boolean };
 
 const norm = (s?: string | null) => (s || '').trim().toLowerCase();
 const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
@@ -33,7 +33,8 @@ function weeksOfMonth(year: number, month: number): Week[] {
     const days = Array.from({ length: 7 }, (_, i) => addDays(mon, i)).filter((d) => d.getMonth() === month);
     const workdays = days.filter(isWorkday).map(toIso);
     if (workdays.length === 0) continue;
-    weeks.push({ no: weekNumberOfMonth(mon < first ? first : mon), start: days[0], end: days[days.length - 1], workdays });
+    const end = days[days.length - 1];
+    weeks.push({ no: weeks.length + 1, start: days[0], end, workdays, beforeStart: toIso(end) < REPORTING_START });
   }
   return weeks;
 }
@@ -151,24 +152,29 @@ export default function MentorReviewPage() {
       interns.map((p) => {
         const dates = datesByUser.get(p.id) ?? new Set<string>();
         const cells = weeks.map((w) => {
-          const due = w.workdays.filter((d) => d <= today).length;
+          const due = w.workdays.filter((d) => d <= today && d >= REPORTING_START).length;
           const filled = w.workdays.filter((d) => dates.has(d)).length;
-          const future = due === 0;
+          const future = w.beforeStart || due === 0;
           const tone = future ? 'ml-future' : filled === 0 ? 'ml-miss' : filled >= due ? 'ml-ok' : 'ml-part';
-          return { no: w.no, filled, total: w.workdays.length, future, tone };
+          return { no: w.no, filled, total: w.workdays.length, due, future, tone };
         });
         return { profile: p, cells };
       }),
     [interns, datesByUser, weeks, today]
   );
 
-  const missingByWeek = useMemo(
+  // Pengingat per minggu, hanya minggu yang sudah masuk periode laporan
+  const reminders = useMemo(
     () =>
-      weeks.map((w, i) => ({
-        no: w.no,
-        future: recap.every((r) => r.cells[i].future),
-        names: recap.filter((r) => !r.cells[i].future && r.cells[i].filled === 0).map((r) => r.profile.name),
-      })),
+      weeks
+        .map((w, i) => ({ week: w, i }))
+        .filter(({ week }) => !week.beforeStart)
+        .map(({ week, i }) => {
+          const started = recap.some((r) => !r.cells[i].future);
+          const missing = recap.filter((r) => !r.cells[i].future && r.cells[i].filled === 0).map((r) => r.profile);
+          const done = recap.filter((r) => !r.cells[i].future && r.cells[i].filled > 0).length;
+          return { week, started, missing, done, total: recap.length };
+        }),
     [weeks, recap]
   );
 
@@ -421,7 +427,7 @@ export default function MentorReviewPage() {
               <div>
                 <p className="kc-eyebrow" style={{ margin: 0 }}>Rekap pengisian per minggu</p>
                 <p className="kc-small kc-muted" style={{ margin: '4px 0 0' }}>
-                  Hari kerja (Senin–Jumat) yang sudah terisi. Merah berarti belum mengisi sama sekali.
+                  Pengingat dimulai minggu ke-3 November 2026. Klik nama untuk membuka laporannya.
                 </p>
               </div>
               <div className="kc-card-row" style={{ gap: 8 }}>
@@ -436,20 +442,55 @@ export default function MentorReviewPage() {
                 </button>
               </div>
             </div>
-            <div className="ml-missing">
-              {missingByWeek.map((m) => (
-                <div key={m.no}>
-                  <b>Minggu {m.no}:</b>{' '}
-                  {m.future ? (
-                    <span className="kc-muted">belum berjalan</span>
-                  ) : m.names.length === 0 ? (
-                    <span className="ml-good-text">semua sudah mengisi</span>
-                  ) : (
-                    <span className="ml-bad-text">belum mengisi — {m.names.join(', ')}</span>
-                  )}
-                </div>
-              ))}
-            </div>
+            {reminders.length === 0 ? (
+              <p className="kc-small kc-muted" style={{ margin: 0 }}>
+                Bulan ini belum masuk periode laporan. Pengisian dihitung mulai minggu ke-3 November 2026.
+              </p>
+            ) : (
+              <div className="ml-remind-grid">
+                {reminders.map(({ week, started, missing, done, total }) => {
+                  const state = !started ? 'idle' : missing.length === 0 ? 'ok' : 'warn';
+                  return (
+                    <div key={week.no} className={`ml-remind ml-remind-${state}`}>
+                      <div className="ml-remind-head">
+                        <div>
+                          <b>Minggu ke-{week.no}</b>
+                          <small>
+                            {week.start.getDate()}–{week.end.getDate()} {NAMES_ID[week.end.getMonth()].slice(0, 3)}
+                          </small>
+                        </div>
+                        <span className="ml-remind-badge">
+                          {!started ? 'Belum berjalan' : missing.length === 0 ? 'Semua mengisi' : `${missing.length} belum mengisi`}
+                        </span>
+                      </div>
+                      {started && (
+                        <div className="ml-remind-bar" aria-label={`${done} dari ${total} sudah mengisi`}>
+                          <i style={{ width: `${total ? Math.round((done / total) * 100) : 0}%` }} />
+                        </div>
+                      )}
+                      {started && missing.length > 0 && (
+                        <ul className="ml-remind-list">
+                          {missing.map((p) => (
+                            <li key={p.id}>
+                              <button type="button" onClick={() => openIntern(p.id)}>
+                                <span className="ml-remind-avatar" aria-hidden="true">{p.name.charAt(0).toUpperCase()}</span>
+                                <span>
+                                  {p.name}
+                                  <small>NIK {p.nim_nik || '–'}</small>
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {started && missing.length === 0 && (
+                        <p className="kc-small" style={{ margin: 0, color: '#166534' }}>Semua anak magang sudah mengisi logbook minggu ini.</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           <div className="kc-grid">
@@ -523,9 +564,24 @@ function MentorStyles() {
       .ml-part { background: #fef3c7; color: #92400e; }
       .ml-miss { background: #fee2e2; color: #b91c1c; }
       .ml-future { background: #f3f4f6; color: #9ca3af; }
-      .ml-missing { display: grid; gap: 4px; font-size: 12px; }
-      .ml-good-text { color: #166534; }
-      .ml-bad-text { color: #b91c1c; }
+      .ml-remind-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+      .ml-remind { border: 1px solid var(--line-2, #e5e7eb); border-radius: 16px; padding: 12px 14px; display: grid; gap: 10px; background: var(--surface, #fff); }
+      .ml-remind-warn { border-color: #fecaca; background: #fff7f7; }
+      .ml-remind-ok { border-color: #bbf7d0; background: #f6fef9; }
+      .ml-remind-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+      .ml-remind-head b { display: block; font-size: 14px; }
+      .ml-remind-head small { font-size: 11.5px; opacity: .7; }
+      .ml-remind-badge { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: #f3f4f6; color: #6b7280; }
+      .ml-remind-warn .ml-remind-badge { background: #fee2e2; color: #b91c1c; }
+      .ml-remind-ok .ml-remind-badge { background: #dcfce7; color: #166534; }
+      .ml-remind-bar { height: 6px; border-radius: 999px; background: #fde2e2; overflow: hidden; }
+      .ml-remind-ok .ml-remind-bar { background: #dcfce7; }
+      .ml-remind-bar i { display: block; height: 100%; background: #16a34a; border-radius: 999px; }
+      .ml-remind-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+      .ml-remind-list button { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 2px 0; text-align: left; cursor: pointer; color: inherit; font-size: 12.5px; font-weight: 600; }
+      .ml-remind-list button:hover { text-decoration: underline; }
+      .ml-remind-list small { display: block; font-weight: 400; opacity: .65; font-size: 11px; }
+      .ml-remind-avatar { width: 26px; height: 26px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; background: #fee2e2; color: #b91c1c; font-size: 12px; font-weight: 700; flex: none; }
     `}</style>
   );
 }

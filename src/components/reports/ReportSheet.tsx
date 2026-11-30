@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useMemo, useState, useEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { Attachment, Logbook, Profile } from '@/types/database';
 import { isImage, isPdf, fileNameOf } from '@/lib/attachments';
 import {
@@ -120,6 +120,12 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
   const [mode, setMode] = useState<'fit' | 'actual' | 'custom'>('fit');
   const [customZoom, setCustomZoom] = useState<number>(1);
   const [selectedLog, setSelectedLog] = useState<Logbook | null>(null);
+  // Alamat asal aplikasi, supaya tautan bukti di PDF tetap bisa diklik
+  const origin = useSyncExternalStore(
+    () => () => {},
+    () => window.location.origin,
+    () => ''
+  );
 
   const BASE_WIDTH = 1040;
 
@@ -428,7 +434,14 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
                         BOLD_KEYS.includes(c.key) ? 'b' : '',
                         PRE_KEYS.includes(c.key) ? 'pre' : '',
                       ].join(' ').trim();
-                      return <td key={c.key} className={cls}>{cellValue(l, c.key, setSelectedLog)}</td>;
+                      return (
+                        <td key={c.key} className={cls}>
+                          {cellValue(l, c.key, setSelectedLog)}
+                          {c.key === 'attachments' && (l.attachments?.length ?? 0) > 0 && (
+                            <a className="rp-print-only" href={`${origin}/logbook/${l.id}#bukti`}>Buka bukti</a>
+                          )}
+                        </td>
+                      );
                     })}
                   </tr>
                 ))}
@@ -438,34 +451,38 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
         </div>
 
         <aside className="rp-below">
-          <div className="rp-sec">{tpl.headings.summary}</div>
-          <ul>
-            <li>Hari tercatat: <b>{summary.total}</b>{days.length ? <> dari {days.length} hari</> : null}</li>
-            <li>Disetujui: <b>{summary.approved}</b>, menunggu review: <b>{summary.submitted}</b>, perlu revisi: <b>{summary.rejected}</b></li>
-            <li>Total jam tercatat: <b>{summary.hours} jam</b></li>
-            <li>Lampiran bukti: <b>{summary.attachments}</b> berkas</li>
-          </ul>
+          <div className="rp-block">
+            <div className="rp-sec">{tpl.headings.summary}</div>
+            <ul>
+              <li>Hari tercatat: <b>{summary.total}</b>{days.length ? <> dari {days.length} hari</> : null}</li>
+              <li>Disetujui: <b>{summary.approved}</b>, menunggu review: <b>{summary.submitted}</b>, perlu revisi: <b>{summary.rejected}</b></li>
+              <li>Total jam tercatat: <b>{summary.hours} jam</b></li>
+              <li>Lampiran bukti: <b>{summary.attachments}</b> berkas</li>
+            </ul>
+          </div>
 
-          <div className="rp-sec">{tpl.headings.obstacles}</div>
-          <ul>
-            {withObstacles.length === 0 ? (
-              <li>Tidak ada kendala tercatat.</li>
-            ) : (
-              withObstacles.map((l) => (
-                <li key={l.id}><b>{fmtLong(parseIso(l.date))}:</b> {l.obstacles}</li>
-              ))
-            )}
-          </ul>
+          <div className="rp-block">
+            <div className="rp-sec">{tpl.headings.obstacles}</div>
+            <ul>
+              {withObstacles.length === 0 ? (
+                <li>Tidak ada kendala tercatat.</li>
+              ) : (
+                withObstacles.map((l) => (
+                  <li key={l.id}><b>{fmtLong(parseIso(l.date))}:</b> {l.obstacles}</li>
+                ))
+              )}
+            </ul>
+          </div>
 
           {withNotes.length > 0 && (
-            <>
+            <div className="rp-block rp-block-wide">
               <div className="rp-sec">{tpl.headings.mentorNotes}</div>
               <ul>
                 {withNotes.map((l) => (
                   <li key={l.id}><b>{fmtLong(parseIso(l.date))}:</b> {l.review_notes}</li>
                 ))}
               </ul>
-            </>
+            </div>
           )}
         </aside>
       </div>
@@ -621,7 +638,10 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
         .rp-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 9px; color: #555; margin: 5px 0 0; }
         .rp-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: middle; }
         .rp-body { display: block; margin-top: 8px; }
-        .rp-below { margin-top: 14px; }
+        .rp-below { margin-top: 14px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+        .rp-block { min-width: 0; }
+        .rp-block-wide { grid-column: 1 / -1; }
+        .rp-print-only { display: none; }
         .rp-below ul { margin: 0 0 6px 16px; padding: 0; }
         .rp-below li { margin-bottom: 4px; line-height: 1.4; word-break: break-word; }
         .rp-footer { margin-top: 18px; }
@@ -724,6 +744,7 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
             display: table-header-group !important;
           }
           .rp-sheet { padding-bottom: 22mm !important; }
+          .rp-print-only { display: block !important; color: #0b6e6c !important; text-decoration: underline !important; font-size: 8.5px !important; margin-top: 2px; }
           .rp-footer { position: fixed !important; left: 0 !important; right: 0 !important; bottom: 0 !important; margin: 0 !important; padding: 0 8mm 3mm !important; background: #fff !important; }
           .rp-detail tr, .rp-ident tr, .rp-ptable tr, .rp-side li, .rp-below li, .rp-sign, .rp-prog {
             break-inside: avoid !important;

@@ -121,7 +121,7 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
   const [customZoom, setCustomZoom] = useState<number>(1);
   const [selectedLog, setSelectedLog] = useState<Logbook | null>(null);
 
-  const BASE_WIDTH = 740;
+  const BASE_WIDTH = 1040;
 
   useEffect(() => {
     const measure = () => {
@@ -293,8 +293,10 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
           id="print-area"
           className="rp-sheet"
           style={{
-            width: isScaled ? `${BASE_WIDTH}px` : '100%',
-            minWidth: isScaled ? `${BASE_WIDTH}px` : undefined,
+            width: `${BASE_WIDTH}px`,
+            minWidth: `${BASE_WIDTH}px`,
+            maxWidth: `${BASE_WIDTH}px`,
+            margin: effectiveScale === 1 ? '0 auto' : undefined,
             transform: effectiveScale !== 1 ? `scale(${effectiveScale})` : undefined,
             transformOrigin: 'top left',
             transition: 'transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1)',
@@ -577,21 +579,21 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
       )}
 
       <style>{`
-        .rp-sheet { background: #fff; color: #222; font-family: "Helvetica Neue", Arial, sans-serif; font-size: 11px; border-radius: 20px; padding: 22px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
-        .rp-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; margin-bottom: 10px; }
-        .rp-logo-left { height: 40px; justify-self: start; }
-        .rp-logo-right { height: 52px; justify-self: end; }
-        .rp-title { margin: 0; text-align: center; color: #2e7d32; font-size: 19px; font-weight: 700; }
+        .rp-sheet { background: #fff; color: #222; font-family: "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; border-radius: 20px; padding: 16px 20px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+        .rp-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; margin-bottom: 8px; }
+        .rp-logo-left { height: 38px; justify-self: start; }
+        .rp-logo-right { height: 48px; justify-self: end; }
+        .rp-title { margin: 0; text-align: center; color: #2e7d32; font-size: 18px; font-weight: 700; }
         .rp-table { width: 100%; border-collapse: collapse; }
-        .rp-table th, .rp-table td { border: 1px solid #bbb; padding: 4px 6px; vertical-align: middle; text-align: left; }
+        .rp-table th, .rp-table td { border: 1px solid #bbb; padding: 3.5px 6px; vertical-align: middle; text-align: left; }
         .rp-ident th { background: #7f7f7f; color: #fff; width: 13%; }
         .rp-ident td { width: 37%; }
         .rp-detail thead th { background: #7f7f7f; color: #fff; text-align: center; font-weight: 700; }
         .rp-detail td { vertical-align: top; font-size: 10px; }
         .rp-detail td.c { text-align: center; }
         .rp-detail td.b { font-weight: 700; }
-        .rp-detail td.pre { white-space: pre-line; }
-        .rp-timeline { margin: 10px 0; }
+        .rp-detail td.pre { white-space: pre-line; word-break: break-word; }
+        .rp-timeline { margin: 8px 0; }
         .rp-timeline-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; }
         .rp-day { border-radius: 6px; padding: 4px 0; text-align: center; color: #fff; display: flex; flex-direction: column; gap: 1px; }
         .rp-day-name { font-size: 8px; opacity: .85; }
@@ -602,31 +604,31 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
         .rp-st-draft { background: #9ca3af; }
         .rp-st-empty { background: #eef2f1; color: #666 !important; }
         .rp-st-future { background: #f8faf9; color: #aaa !important; border: 1px dashed #ccc; }
-        .rp-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 9px; color: #555; margin: 6px 0 0; }
+        .rp-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 9px; color: #555; margin: 5px 0 0; }
         .rp-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: middle; }
-        .rp-body { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 12px; margin-top: 8px; }
+        .rp-body { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; margin-top: 8px; }
         .rp-side { border-left: 1px dashed #aaa; padding-left: 12px; }
-        .rp-sec { background: #2f6b36; color: #fff; text-align: center; font-weight: 700; padding: 4px; margin: 6px 0; font-size: 11px; }
+        .rp-sec { background: #2f6b36; color: #fff; text-align: center; font-weight: 700; padding: 3.5px; margin: 5px 0; font-size: 10.5px; }
         .rp-side ul { margin: 0 0 4px 14px; padding: 0; }
-        .rp-side li { margin-bottom: 4px; line-height: 1.35; }
+        .rp-side li { margin-bottom: 4px; line-height: 1.35; word-break: break-word; }
         .rp-empty { border: 1px dashed #ccc; padding: 24px; text-align: center; color: #666; }
-                .rp-prog { margin: 8px 0 10px; }
-        .rp-pct { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-        .rp-pct-lab { background: #7f7f7f; color: #fff; font-weight: 700; padding: 4px 10px; }
-        .rp-pct-bar { flex: 1; height: 16px; background: #e5f2e5; position: relative; }
+        .rp-prog { margin: 6px 0 8px; }
+        .rp-pct { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+        .rp-pct-lab { background: #7f7f7f; color: #fff; font-weight: 700; padding: 3px 8px; }
+        .rp-pct-bar { flex: 1; height: 15px; background: #e5f2e5; position: relative; }
         .rp-pct-bar > span { position: absolute; left: 0; top: 0; bottom: 0; background: #a9d18e; }
-        .rp-pct-val { color: #2e7d32; font-size: 13px; min-width: 48px; text-align: right; }
+        .rp-pct-val { color: #2e7d32; font-size: 12.5px; min-width: 48px; text-align: right; }
         .rp-prog-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 12px; }
         .rp-ptable td, .rp-ptable th { padding: 3px 5px; }
         .rp-ptable th { background: #7f7f7f; color: #fff; text-align: center; font-weight: 700; }
         .rp-ptable td.c { text-align: center; }
-        .rp-cell { height: 16px; }
-        .rp-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
+        .rp-cell { height: 15px; }
+        .rp-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; }
         .rp-prog .rp-legend { margin-top: 4px; }
         .rp-prog .rp-legend i { width: 9px; height: 9px; border-radius: 50%; }
-        .rp-foot { margin: 12px 0 0; font-size: 9px; color: #555; font-style: italic; }
-        .rp-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; text-align: center; margin-top: 16px; }
-        .rp-sign-space { height: 56px; }
+        .rp-foot { margin: 10px 0 0; font-size: 9px; color: #555; font-style: italic; }
+        .rp-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; text-align: center; margin-top: 14px; }
+        .rp-sign-space { height: 44px; }
         .rp-sign-name { font-weight: 700; text-decoration: underline; margin: 0; }
         .rp-bukti-badge {
           display: inline-flex;
@@ -649,7 +651,7 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
         @media print {
           @page {
             size: A4 landscape;
-            margin: 0;
+            margin: 6mm 8mm;
           }
           *, *:before, *:after {
             -webkit-print-color-adjust: exact !important;
@@ -660,8 +662,8 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
             margin: 0 !important;
             padding: 0 !important;
             background: #fff !important;
-            width: 297mm !important;
-            height: 210mm !important;
+            width: auto !important;
+            height: auto !important;
           }
           body * {
             visibility: hidden !important;
@@ -673,10 +675,11 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
             position: absolute !important;
             left: 0 !important;
             top: 0 !important;
-            width: 297mm !important;
-            max-width: 297mm !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
             box-sizing: border-box !important;
-            padding: 8mm 10mm !important;
+            padding: 0 !important;
             margin: 0 !important;
             transform: none !important;
             border: none !important;
@@ -694,8 +697,12 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
           .rp-preview-toolbar {
             display: none !important;
           }
-          .rp-detail tr, .rp-side li {
-            break-inside: avoid;
+          .rp-detail thead {
+            display: table-header-group !important;
+          }
+          .rp-detail tr, .rp-ident tr, .rp-ptable tr, .rp-side li, .rp-sign, .rp-prog {
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
           }
           .rp-bukti-badge {
             cursor: default !important;

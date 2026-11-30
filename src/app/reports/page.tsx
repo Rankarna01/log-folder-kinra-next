@@ -10,6 +10,7 @@ import { TemplateCards, type TemplateCardItem } from '@/components/reports/Templ
 import { DateRangeModal } from '@/components/reports/DateRangeModal';
 import { DEFAULT_TEMPLATE, normalizeTemplate, weekNumberOfMonth, type TemplateConfig } from '@/lib/reports/template';
 import { exportReportToPdf } from '@/lib/reports/exportPdf';
+import { exportReportToWord } from '@/lib/reports/exportWord';
 import type { Logbook, Profile } from '@/types/database';
 
 type Tab = 'mingguan' | 'rentang' | 'template';
@@ -39,6 +40,7 @@ export default function ReportsPage() {
   const [activeKey, setActiveKey] = useState<string>('standar');
   const [showRangePicker, setShowRangePicker] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportingWord, setExportingWord] = useState(false);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -182,6 +184,28 @@ export default function ReportsPage() {
     );
   };
 
+  const handleExportWord = async () => {
+    setExportingWord(true);
+    try {
+      const nameSafe = (profile?.name || 'Peserta').trim().replace(/[\s/\\?%*:|"<>]+/g, '_');
+      await exportReportToWord({
+        config: activeConfig,
+        profile,
+        logs: periodLogs,
+        daysCount: active.days.length,
+        periodText: tab === 'rentang' ? range.label : `${fmtLong(week.start)} – ${fmtLong(week.end)}`,
+        kindText: tab === 'rentang' ? 'Rentang tanggal' : 'Mingguan',
+        filename: `Laporan_Logbook_${nameSafe}_${startIso}_sd_${endIso}.docx`,
+      });
+      toast.success('File Word laporan berhasil dibuat dan diunduh.');
+    } catch (err) {
+      console.error('Gagal export Word:', err);
+      toast.error('Gagal membuat file Word. Coba lagi.');
+    } finally {
+      setExportingWord(false);
+    }
+  };
+
   const handleExportPdf = async () => {
     const el = document.getElementById('print-area');
     if (!el) return;
@@ -226,6 +250,16 @@ export default function ReportsPage() {
             >
               <i className={`fa-solid ${exportingPdf ? 'fa-circle-notch fa-spin' : 'fa-file-pdf'}`} aria-hidden="true"></i>
               <span>{exportingPdf ? 'Membuat PDF...' : 'Unduh PDF'}</span>
+            </button>
+            <button
+              type="button"
+              className="kc-btn hover:border-[#2b579a] hover:text-[#2b579a]"
+              onClick={handleExportWord}
+              disabled={loading || exportingPdf || exportingWord || (tab === 'rentang' && !range.valid)}
+              title="Unduh laporan dalam format Word (.docx)"
+            >
+              <i className={`fa-solid ${exportingWord ? 'fa-circle-notch fa-spin' : 'fa-file-word'}`} aria-hidden="true"></i>
+              <span>{exportingWord ? 'Membuat Word...' : 'Unduh Word'}</span>
             </button>
             <button
               type="button"

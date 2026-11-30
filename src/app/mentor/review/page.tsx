@@ -1,439 +1,531 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import Link from 'next/link';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useToast } from '@/components/feedback/FeedbackProvider';
-import { AttachmentGallery } from '@/components/attachments/AttachmentGallery';
-import type { Profile, Logbook } from '@/types/database';
+import { PageHead, Skeleton, EmptyState } from '@/components/ui/Kit';
+import { ReportSheet, NAMES_ID, fmtLong, parseIso, toIso } from '@/components/reports/ReportSheet';
+import { DEFAULT_TEMPLATE, normalizeTemplate, weekNumberOfMonth, type TemplateConfig } from '@/lib/reports/template';
+import type { Logbook, Mentor, Profile } from '@/types/database';
 
+type SavedTemplate = { id: string; name: string; config: TemplateConfig };
+type Period = { start: Date; end: Date; days: Date[]; label: string; kind: string; valid: boolean };
+type Week = { no: number; start: Date; end: Date; workdays: string[] };
+
+const norm = (s?: string | null) => (s || '').trim().toLowerCase();
+const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const mondayOf = (d: Date) => addDays(d, -((d.getDay() + 6) % 7));
+const isWorkday = (d: Date) => d.getDay() !== 0 && d.getDay() !== 6;
+const todayIso = () => toIso(new Date());
+const shortDate = (iso?: string | null) => {
+  if (!iso) return '–';
+  const d = parseIso(iso);
+  return `${d.getDate()} ${NAMES_ID[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`;
+};
+
+/** Minggu ke-1..n dalam satu bulan (Senin–Minggu), dipotong pada batas bulan. */
+function weeksOfMonth(year: number, month: number): Week[] {
+  const first = new Date(year, month, 1);
+  const last = new Date(year, month + 1, 0);
+  const weeks: Week[] = [];
+  for (let mon = mondayOf(first); mon <= last; mon = addDays(mon, 7)) {
+    const days = Array.from({ length: 7 }, (_, i) => addDays(mon, i)).filter((d) => d.getMonth() === month);
+    const workdays = days.filter(isWorkday).map(toIso);
+    if (workdays.length === 0) continue;
+    weeks.push({ no: weekNumberOfMonth(mon < first ? first : mon), start: days[0], end: days[days.length - 1], workdays });
+  }
+  return weeks;
+}
+
+const rangeDays = (s: Date, e: Date) => {
+  const count = Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
+  return Array.from({ length: Math.max(0, count) }, (_, i) => addDays(s, i));
+};
+
+/**
+ * Review logbook untuk mentor:
+ * - daftar anak magang bimbingan sebagai kartu, dengan rekap pengisian per minggu;
+ * - klik kartu: pratinjau laporan sesuai template, bisa ganti minggu ke-berapa atau rentang tanggal.
+ */
 export default function MentorReviewPage() {
   const router = useRouter();
   const supabase = createClient();
   const { toast } = useToast();
 
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [pendingLogs, setPendingLogs] = useState<Logbook[]>([]);
-  const [approvedLogs, setApprovedLogs] = useState<Logbook[]>([]);
-  const [interns, setInterns] = useState<Profile[]>([]);
-  const [activeTab, setActiveTab] = useState<'pending' | 'approved'>('pending');
   const [loading, setLoading] = useState(true);
-  const [pesertaId, setPesertaId] = useState<string | null>(null);
+  const [me, setMe] = useState<Profile | null>(null);
+  const [interns, setInterns] = useState<Profile[]>([]);
+  const [logs, setLogs] = useState<Logbook[]>([]);
+  const [templates, setTemplates] = useState<SavedTemplate[]>([]);
 
-  // Review modal / action
-  const [selectedLog, setSelectedLog] = useState<Logbook | null>(null);
-  const [reviewNote, setReviewNote] = useState('');
-  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const [month, setMonth] = useState(() => {
+    const t = new Date();
+    return { y: t.getFullYear(), m: t.getMonth() };
+  });
+
+  // Anak magang yang sedang dibuka (dari kartu atau ?peserta=)
+  const [internId, setInternId] = useState<string>(() =>
+    typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('peserta') ?? ''
+  );
+  const [weekNo, setWeekNo] = useState<number | null>(null);
+  const [useRange, setUseRange] = useState(false);
+  const [rangeStart, setRangeStart] = useState<string>(toIso(new Date(new Date().getFullYear(), new Date().getMonth(), 1)));
+  const [rangeEnd, setRangeEnd] = useState<string>(todayIso());
+  const [templateKey, setTemplateKey] = useState<string>('standar');
+
+  // Minta revisi
+  const [revisingId, setRevisingId] = useState<string | null>(null);
+  const [revisionNote, setRevisionNote] = useState('');
+  const [savingRevision, setSavingRevision] = useState(false);
 
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get('peserta');
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setPesertaId(id);
-  }, []);
-
-  useEffect(() => {
-    async function loadMentorData() {
-      setLoading(true);
+    let active = true;
+    async function load() {
       const {
         data: { user },
       } = await supabase.auth.getUser();
-
       if (!user) {
         router.push('/login');
         return;
       }
 
-      const { data: prof } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', user.id)
-        .maybeSingle();
+      const [{ data: prof }, { data: mentorRows }, { data: people }, { data: tpls }] = await Promise.all([
+        supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
+        supabase.from('mentors').select('*'),
+        supabase.from('profiles').select('*').eq('role', 'participant').order('name'),
+        supabase.from('report_templates').select('id,name,config').order('created_at', { ascending: true }),
+      ]);
 
-      setProfile(prof);
+      // Anak magang bimbingan: cocokkan lewat mentor_id atau nama mentor (sama dengan halaman mentor lain)
+      const all = (people as Profile[]) || [];
+      const myName = norm(prof?.name);
+      const myMentor = ((mentorRows as Mentor[]) || []).find(
+        (m) => norm(m.email) === norm(user.email) || norm(m.name) === myName
+      );
+      const mine = all.filter(
+        (p) =>
+          (myMentor && p.mentor_id === myMentor.id) ||
+          (p.mentor_name && (norm(p.mentor_name) === myName || norm(p.mentor_name) === norm(myMentor?.name)))
+      );
+      const scoped = mine.length > 0 ? mine : all;
 
-      // Load all submitted / pending logbooks
-      const { data: pending } = await supabase
-        .from('logbooks')
-        .select('*, attachments(*), profiles:user_id(name, division, mentor_name, avatar_url)')
-        .eq('status', 'submitted')
-        .order('date', { ascending: false });
-
-      if (pending) {
-        setPendingLogs(pending);
+      let rows: Logbook[] = [];
+      if (scoped.length > 0) {
+        const { data } = await supabase
+          .from('logbooks')
+          .select('*, attachments(*)')
+          .in('user_id', scoped.map((p) => p.id))
+          .order('date', { ascending: true });
+        rows = (data as Logbook[]) || [];
       }
 
-      // Load approved logbooks
-      const { data: approved } = await supabase
-        .from('logbooks')
-        .select('*, attachments(*), profiles:user_id(name, division, mentor_name, avatar_url)')
-        .eq('status', 'approved')
-        .order('date', { ascending: false })
-        .limit(30);
-
-      if (approved) {
-        setApprovedLogs(approved);
-      }
-
-      // Load supervised interns
-      const { data: allInterns } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('role', 'participant')
-        .order('name');
-
-      if (allInterns) {
-        // If mentor has a name, filter or show all interns
-        setInterns(allInterns);
-      }
-
+      if (!active) return;
+      setMe((prof as Profile) ?? null);
+      setInterns(scoped);
+      setLogs(rows);
+      setTemplates((tpls ?? []).map((t) => ({ id: t.id, name: t.name, config: normalizeTemplate(t.config) })));
       setLoading(false);
     }
-
-    loadMentorData();
+    load();
+    return () => {
+      active = false;
+    };
   }, [router, supabase]);
 
-  const handleApprove = async (logbookId: string) => {
-    setIsSubmittingReview(true);
-    const reviewer = profile?.name || 'Mentor Pembimbing';
+  const today = todayIso();
+  const weeks = useMemo(() => weeksOfMonth(month.y, month.m), [month]);
 
-    const { error } = await supabase
-      .from('logbooks')
-      .update({
-        status: 'approved',
-        reviewed_at: new Date().toISOString(),
-        reviewed_by: reviewer,
-      })
-      .eq('id', logbookId);
+  const datesByUser = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    logs.forEach((l) => {
+      if (!map.has(l.user_id)) map.set(l.user_id, new Set());
+      map.get(l.user_id)!.add(l.date);
+    });
+    return map;
+  }, [logs]);
 
-    if (!error) {
-      const movedLog = pendingLogs.find((l) => l.id === logbookId);
-      if (movedLog) {
-        setPendingLogs((prev) => prev.filter((l) => l.id !== logbookId));
-        setApprovedLogs((prev) => [{ ...movedLog, status: 'approved', reviewed_by: reviewer }, ...prev]);
-      }
-      toast.success('Logbook berhasil disetujui (Approved)!');
-    }
+  // Rekap pengisian minggu ke-1..n per anak magang
+  const recap = useMemo(
+    () =>
+      interns.map((p) => {
+        const dates = datesByUser.get(p.id) ?? new Set<string>();
+        const cells = weeks.map((w) => {
+          const due = w.workdays.filter((d) => d <= today).length;
+          const filled = w.workdays.filter((d) => dates.has(d)).length;
+          const future = due === 0;
+          const tone = future ? 'ml-future' : filled === 0 ? 'ml-miss' : filled >= due ? 'ml-ok' : 'ml-part';
+          return { no: w.no, filled, total: w.workdays.length, future, tone };
+        });
+        return { profile: p, cells };
+      }),
+    [interns, datesByUser, weeks, today]
+  );
 
-    setIsSubmittingReview(false);
-    setSelectedLog(null);
+  const missingByWeek = useMemo(
+    () =>
+      weeks.map((w, i) => ({
+        no: w.no,
+        future: recap.every((r) => r.cells[i].future),
+        names: recap.filter((r) => !r.cells[i].future && r.cells[i].filled === 0).map((r) => r.profile.name),
+      })),
+    [weeks, recap]
+  );
+
+  // Ringkasan per kartu
+  const cardStats = useMemo(() => {
+    const out: Record<string, { total: number; bukti: number; minutes: number; last: string | null }> = {};
+    logs.forEach((l) => {
+      const s = (out[l.user_id] ??= { total: 0, bukti: 0, minutes: 0, last: null });
+      s.total += 1;
+      s.bukti += l.attachments?.length ?? 0;
+      s.minutes += l.duration_minutes || 0;
+      if (!s.last || l.date > s.last) s.last = l.date;
+    });
+    return out;
+  }, [logs]);
+
+  const shiftMonth = (dir: -1 | 1) => {
+    setWeekNo(null);
+    setMonth(({ y, m }) => {
+      const d = new Date(y, m + dir, 1);
+      return { y: d.getFullYear(), m: d.getMonth() };
+    });
   };
 
-  const handleRevision = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedLog) return;
-    setIsSubmittingReview(true);
-
-    const reviewer = profile?.name || 'Mentor Pembimbing';
-
-    const { error } = await supabase
-      .from('logbooks')
-      .update({
-        status: 'rejected',
-        review_notes: reviewNote.trim() || 'Perlu perbaikan deskripsi kegiatan.',
-        reviewed_at: new Date().toISOString(),
-        reviewed_by: reviewer,
-      })
-      .eq('id', selectedLog.id);
-
-    if (!error) {
-      setPendingLogs((prev) => prev.filter((l) => l.id !== selectedLog.id));
-      toast.success('Catatan revisi telah dikirim ke peserta magang.');
-    }
-
-    setIsSubmittingReview(false);
-    setSelectedLog(null);
-    setReviewNote('');
+  const openIntern = (id: string) => {
+    setInternId(id);
+    setRevisingId(null);
+    window.history.replaceState(null, '', id ? `/mentor/review?peserta=${id}` : '/mentor/review');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const shownPending = pesertaId ? pendingLogs.filter((l) => l.user_id === pesertaId) : pendingLogs;
-  const shownApproved = pesertaId ? approvedLogs.filter((l) => l.user_id === pesertaId) : approvedLogs;
-  const pesertaName = pesertaId ? interns.find((i) => i.id === pesertaId)?.name : undefined;
+  // Minggu yang dipilih: default minggu berjalan, atau minggu terakhir di bulan itu
+  const activeWeek =
+    weeks.find((w) => w.no === weekNo) ??
+    weeks.find((w) => toIso(w.start) <= today && today <= toIso(w.end)) ??
+    weeks[weeks.length - 1];
 
-  if (loading) {
+  const period: Period = useMemo(() => {
+    if (useRange) {
+      const s = parseIso(rangeStart);
+      const e = parseIso(rangeEnd);
+      const valid = s <= e && (e.getTime() - s.getTime()) / 86400000 < 366;
+      return { start: s, end: e, days: valid ? rangeDays(s, e) : [], label: valid ? `${fmtLong(s)} – ${fmtLong(e)}` : '', kind: 'Rentang tanggal', valid };
+    }
+    const w = activeWeek;
+    return {
+      start: w.start,
+      end: w.end,
+      days: rangeDays(w.start, w.end),
+      label: `Minggu ke-${w.no} ${NAMES_ID[month.m]} ${month.y} · ${fmtLong(w.start)} – ${fmtLong(w.end)}`,
+      kind: `Mingguan (minggu ke-${w.no})`,
+      valid: true,
+    };
+  }, [useRange, rangeStart, rangeEnd, activeWeek, month]);
+
+  const intern = interns.find((p) => p.id === internId) ?? null;
+  const internLogs = useMemo(() => {
+    const s = toIso(period.start);
+    const e = toIso(period.end);
+    return logs.filter((l) => l.user_id === internId && l.date >= s && l.date <= e);
+  }, [logs, internId, period]);
+
+  const templateConfig =
+    templateKey === 'standar' ? DEFAULT_TEMPLATE : templates.find((t) => t.id === templateKey)?.config ?? DEFAULT_TEMPLATE;
+
+  const sendRevision = async (logId: string) => {
+    setSavingRevision(true);
+    const reviewer = me?.name || 'Mentor Pembimbing';
+    const note = revisionNote.trim() || 'Perlu perbaikan deskripsi kegiatan.';
+    const reviewedAt = new Date().toISOString();
+    const { error } = await supabase
+      .from('logbooks')
+      .update({ status: 'rejected', review_notes: note, reviewed_at: reviewedAt, reviewed_by: reviewer })
+      .eq('id', logId);
+    setSavingRevision(false);
+    if (error) {
+      toast.error(error.message, 'Catatan revisi gagal dikirim');
+      return;
+    }
+    setLogs((list) =>
+      list.map((l) => (l.id === logId ? { ...l, status: 'rejected', review_notes: note, reviewed_at: reviewedAt, reviewed_by: reviewer } : l))
+    );
+    setRevisingId(null);
+    setRevisionNote('');
+    toast.success('Catatan revisi dikirim ke anak magang.');
+  };
+
+  if (loading) return <Skeleton height={420} />;
+
+  // ---------------- Detail: laporan satu anak magang ----------------
+  if (intern) {
     return (
-      <div className="flex-1 flex items-center justify-center py-20">
-        <div className="text-center space-y-3">
-          <div className="w-10 h-10 border-4 border-amber-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
-          <p className="text-xs text-zinc-500 font-medium">Memuat Portal Mentor...</p>
-        </div>
+      <div className="space-y-5">
+        <PageHead
+          eyebrow="Review logbook"
+          title={intern.name}
+          lead={`${intern.division || '–'} · NIK ${intern.nim_nik || '–'}`}
+          actions={
+            <>
+              <button type="button" className="kc-btn" onClick={() => openIntern('')}>
+                <i className="fa-solid fa-arrow-left" aria-hidden="true"></i> Semua anak magang
+              </button>
+              <button type="button" className="kc-btn kc-btn-primary" onClick={() => window.print()} disabled={!period.valid}>
+                <i className="fa-solid fa-print" aria-hidden="true"></i> Cetak PDF
+              </button>
+            </>
+          }
+        />
+
+        <section className="kc-card print:hidden" style={{ gap: 12 }}>
+          <div className="kc-card-row" style={{ flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' }}>
+            <div className="kc-card-row" style={{ gap: 8 }}>
+              <button type="button" className="kc-btn" onClick={() => shiftMonth(-1)} aria-label="Bulan sebelumnya">
+                <i className="fa-solid fa-chevron-left" aria-hidden="true"></i>
+              </button>
+              <span className="kc-small" style={{ fontWeight: 700, minWidth: 130, textAlign: 'center' }}>
+                {NAMES_ID[month.m]} {month.y}
+              </span>
+              <button type="button" className="kc-btn" onClick={() => shiftMonth(1)} aria-label="Bulan berikutnya">
+                <i className="fa-solid fa-chevron-right" aria-hidden="true"></i>
+              </button>
+            </div>
+            <label className="kc-small" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              Template
+              <select className="kc-small" value={templateKey} onChange={(e) => setTemplateKey(e.target.value)}>
+                <option value="standar">Standar</option>
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>{t.name}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="kc-card-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+            {weeks.map((w) => {
+              const filled = w.workdays.filter((d) => datesByUser.get(intern.id)?.has(d)).length;
+              const selected = !useRange && w.no === activeWeek.no;
+              return (
+                <button
+                  key={w.no}
+                  type="button"
+                  className={`kc-btn ${selected ? 'kc-btn-primary' : ''}`}
+                  aria-pressed={selected}
+                  onClick={() => {
+                    setUseRange(false);
+                    setWeekNo(w.no);
+                  }}
+                >
+                  Minggu {w.no}
+                  <small style={{ opacity: 0.8, marginLeft: 4 }}>
+                    {w.start.getDate()}–{w.end.getDate()} · {filled}/{w.workdays.length}
+                  </small>
+                </button>
+              );
+            })}
+            <button type="button" className={`kc-btn ${useRange ? 'kc-btn-primary' : ''}`} aria-pressed={useRange} onClick={() => setUseRange(true)}>
+              Rentang tanggal
+            </button>
+          </div>
+
+          {useRange && (
+            <div className="kc-card-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <label className="kc-small" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                Dari
+                <input type="date" value={rangeStart} max={rangeEnd} onChange={(e) => e.target.value && setRangeStart(e.target.value)} className="kc-small" />
+              </label>
+              <label className="kc-small" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                Sampai
+                <input type="date" value={rangeEnd} min={rangeStart} max={today} onChange={(e) => e.target.value && setRangeEnd(e.target.value)} className="kc-small" />
+              </label>
+              {!period.valid && <span className="kc-small kc-field-error">Rentang tidak valid (maks. 1 tahun).</span>}
+            </div>
+          )}
+
+          <p className="kc-small" style={{ margin: 0, fontWeight: 700 }}>{period.label}</p>
+        </section>
+
+        {period.valid && (
+          <ReportSheet
+            config={templateConfig}
+            profile={intern}
+            logs={internLogs}
+            days={period.days}
+            periodText={`${fmtLong(period.start)} – ${fmtLong(period.end)}`}
+            kindText={period.kind}
+          />
+        )}
+
+        {internLogs.length > 0 && (
+          <section className="kc-card print:hidden" style={{ gap: 10 }}>
+            <p className="kc-eyebrow" style={{ margin: 0 }}>Tinjau logbook periode ini</p>
+            <ul className="kc-attn" style={{ margin: 0 }}>
+              {internLogs.map((l) => (
+                <li key={l.id} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                  <div className="kc-card-row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <b>{shortDate(l.date)} · {l.title}</b>
+                      {l.status === 'rejected' && l.review_notes && (
+                        <small style={{ display: 'block', color: '#b91c1c' }}>Revisi diminta: {l.review_notes}</small>
+                      )}
+                    </div>
+                    {revisingId !== l.id && (
+                      <button type="button" className="kc-btn" onClick={() => { setRevisingId(l.id); setRevisionNote(''); }}>
+                        <i className="fa-solid fa-rotate-left" aria-hidden="true"></i> Minta revisi
+                      </button>
+                    )}
+                  </div>
+                  {revisingId === l.id && (
+                    <div style={{ display: 'grid', gap: 8 }}>
+                      <textarea
+                        rows={2}
+                        value={revisionNote}
+                        onChange={(e) => setRevisionNote(e.target.value)}
+                        placeholder="Tulis catatan revisi untuk anak magang"
+                        className="w-full rounded-[12px] bg-[#F4F7F6] border-0 px-3 py-2 text-xs text-[#111827]"
+                      />
+                      <div className="kc-card-row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+                        <button type="button" className="kc-btn" onClick={() => setRevisingId(null)} disabled={savingRevision}>Batal</button>
+                        <button type="button" className="kc-btn kc-btn-danger" onClick={() => sendRevision(l.id)} disabled={savingRevision}>
+                          {savingRevision ? 'Mengirim…' : 'Kirim revisi'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <MentorStyles />
       </div>
     );
   }
 
+  // ---------------- Daftar: kartu anak magang + rekap mingguan ----------------
   return (
-    <div className="space-y-6 w-full">
+    <div className="space-y-5">
+      <PageHead
+        eyebrow="Portal mentor"
+        title="Review Logbook"
+        lead="Pilih anak magang untuk melihat laporan logbooknya sesuai template, per minggu atau rentang tanggal."
+      />
 
-      {/* Header Banner */}
-      <div className="bg-[#008187] rounded-3xl p-6 text-white shadow-md relative overflow-hidden">
-        <div className="relative z-10 space-y-2">
-          <h1 className="text-xl md:text-2xl font-extrabold tracking-tight !text-white">
-            Verifikasi & Review Logbook Harian
-          </h1>
-          <p className="text-xs md:text-sm text-emerald-50 max-w-2xl">
-            Tinjau catatan logbook kegiatan harian peserta magang, berikan feedback, dan setujui laporan sebelum dicetak.
-          </p>
-        </div>
-      </div>
-
-      {/* Overview Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-3.5">
-        <div className="bg-white rounded-2xl p-4 border border-zinc-200/80 shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-zinc-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Perlu Review</span>
-            <i className="fa-solid fa-clock text-amber-600"></i>
-          </div>
-          <p className="text-2xl font-black text-amber-700">{pendingLogs.length}</p>
-          <p className="text-[10px] text-zinc-500">Logbook menunggu tindakan</p>
-        </div>
-
-        <div className="bg-white rounded-2xl p-4 border border-zinc-200/80 shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-zinc-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Telah Disetujui</span>
-            <i className="fa-solid fa-circle-check text-emerald-600"></i>
-          </div>
-          <p className="text-2xl font-black text-emerald-700">{approvedLogs.length}</p>
-          <p className="text-[10px] text-zinc-500">Logbook terverifikasi</p>
-        </div>
-
-        <Link href="/mentor/interns" className="bg-white rounded-2xl p-4 border border-zinc-200/80 shadow-xs space-y-1 col-span-2 md:col-span-1 hover:border-[#0B6E6C] transition block">
-          <div className="flex items-center justify-between text-zinc-400">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Anak Magang</span>
-            <i className="fa-solid fa-users text-[#0B6E6C]"></i>
-          </div>
-          <p className="text-2xl font-black text-[#111827]">{interns.length}</p>
-          <p className="text-[10px] text-zinc-500">Peserta di bimbingan · lihat daftar →</p>
-        </Link>
-      </div>
-
-      {pesertaId && (
-        <div className="flex items-center gap-2 text-xs">
-          <span className="bg-white border border-zinc-200 rounded-full px-3 py-1 font-semibold text-zinc-700 flex items-center gap-2">
-            <i className="fa-solid fa-filter text-[10px] text-[#0B6E6C]"></i>
-            Menyaring: {pesertaName || 'peserta terpilih'}
-            <Link href="/mentor/review" onClick={() => setPesertaId(null)} aria-label="Hapus penyaring" className="text-zinc-400 hover:text-zinc-700">
-              <i className="fa-solid fa-xmark"></i>
-            </Link>
-          </span>
-        </div>
-      )}
-
-      {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-zinc-200/80 pb-2 overflow-x-auto no-scrollbar">
-        <button
-          onClick={() => setActiveTab('pending')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer ${
-            activeTab === 'pending'
-              ? 'bg-amber-600 text-white shadow-xs'
-              : 'text-zinc-600 hover:bg-white'
-          }`}
-        >
-          <i className="fa-solid fa-inbox text-xs"></i>
-          <span>Menunggu Review ({shownPending.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('approved')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer ${
-            activeTab === 'approved'
-              ? 'bg-amber-600 text-white shadow-xs'
-              : 'text-zinc-600 hover:bg-white'
-          }`}
-        >
-          <i className="fa-solid fa-check-double text-xs"></i>
-          <span>Sudah Disetujui ({shownApproved.length})</span>
-        </button>
-
-      </div>
-
-      {/* Tab 1: Menunggu Review */}
-      {activeTab === 'pending' && (
-        <div className="space-y-4">
-          {shownPending.length === 0 ? (
-            <div className="bg-white rounded-3xl p-10 text-center border border-zinc-200/80 space-y-2">
-              <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto text-lg">
-                <i className="fa-solid fa-circle-check"></i>
+      {interns.length === 0 ? (
+        <EmptyState>Belum ada anak magang bimbingan.</EmptyState>
+      ) : (
+        <>
+          <section className="kc-card" style={{ gap: 12 }}>
+            <div className="kc-card-row" style={{ flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' }}>
+              <div>
+                <p className="kc-eyebrow" style={{ margin: 0 }}>Rekap pengisian per minggu</p>
+                <p className="kc-small kc-muted" style={{ margin: '4px 0 0' }}>
+                  Hari kerja (Senin–Jumat) yang sudah terisi. Merah berarti belum mengisi sama sekali.
+                </p>
               </div>
-              <h3 className="text-sm font-bold text-[#111827]">Semua Logbook Sudah Ditinjau!</h3>
-              <p className="text-xs text-zinc-500 max-w-sm mx-auto">
-                Tidak ada logbook kegiatan peserta magang yang sedang menunggu persetujuan saat ini.
-              </p>
+              <div className="kc-card-row" style={{ gap: 8 }}>
+                <button type="button" className="kc-btn" onClick={() => shiftMonth(-1)} aria-label="Bulan sebelumnya">
+                  <i className="fa-solid fa-chevron-left" aria-hidden="true"></i>
+                </button>
+                <span className="kc-small" style={{ fontWeight: 700, minWidth: 130, textAlign: 'center' }}>
+                  {NAMES_ID[month.m]} {month.y}
+                </span>
+                <button type="button" className="kc-btn" onClick={() => shiftMonth(1)} aria-label="Bulan berikutnya">
+                  <i className="fa-solid fa-chevron-right" aria-hidden="true"></i>
+                </button>
+              </div>
             </div>
-          ) : (
-            shownPending.map((log) => (
-              <div
-                key={log.id}
-                className="bg-white rounded-3xl p-5 border border-zinc-200/80 shadow-xs space-y-4 hover:shadow-md transition"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-100 pb-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-full bg-[#0B6E6C] text-white flex items-center justify-center font-bold text-xs shrink-0">
-                      {log.profiles?.name?.charAt(0) || 'P'}
-                    </div>
-                    <div>
-                      <h3 className="text-xs font-bold text-[#111827]">
-                        {log.profiles?.name || 'Peserta Magang'}
-                      </h3>
-                      <p className="text-[10px] text-zinc-500">
-                        {log.profiles?.division || 'KINRA'} • {log.date} ({log.start_time?.slice(0, 5)} - {log.end_time?.slice(0, 5)})
-                      </p>
+            <div className="ml-missing">
+              {missingByWeek.map((m) => (
+                <div key={m.no}>
+                  <b>Minggu {m.no}:</b>{' '}
+                  {m.future ? (
+                    <span className="kc-muted">belum berjalan</span>
+                  ) : m.names.length === 0 ? (
+                    <span className="ml-good-text">semua sudah mengisi</span>
+                  ) : (
+                    <span className="ml-bad-text">belum mengisi — {m.names.join(', ')}</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <div className="kc-grid">
+            {recap.map(({ profile: p, cells }) => {
+              const s = cardStats[p.id] ?? { total: 0, bukti: 0, minutes: 0, last: null };
+              return (
+                <article key={p.id} className="kc-card" style={{ cursor: 'pointer' }} onClick={() => openIntern(p.id)}>
+                  <div className="kc-card-head">
+                    <div className="kc-avatar" aria-hidden="true">{p.name.charAt(0).toUpperCase()}</div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <h3>{p.name}</h3>
+                      <p>{p.position || 'Peserta Magang'}</p>
                     </div>
                   </div>
 
-                  <span className="text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-0.5 rounded-full self-start sm:self-auto">
-                    Menunggu Persetujuan
-                  </span>
-                </div>
+                  <ul className="kc-info">
+                    <li>
+                      <i className="fa-solid fa-building" aria-hidden="true"></i>
+                      <span>{p.division || '–'}</span>
+                    </li>
+                    <li>
+                      <i className="fa-regular fa-id-card" aria-hidden="true"></i>
+                      <span>NIK {p.nim_nik || '–'}</span>
+                    </li>
+                  </ul>
 
-                <div className="space-y-2 text-xs">
-                  <h4 className="font-extrabold text-[#111827] text-sm">{log.title}</h4>
-                  <p className="text-zinc-700 leading-relaxed bg-[#F8FAF9] p-3.5 rounded-2xl border border-zinc-200/60 whitespace-pre-line">
-                    {log.final_description || log.raw_description}
-                  </p>
-
-                  {log.output && (
-                    <div className="text-[11px] text-zinc-600 bg-zinc-50 p-2.5 rounded-xl">
-                      <span className="font-bold text-[#111827]">Output/Hasil: </span>
-                      {log.output}
-                    </div>
-                  )}
-
-                  {log.obstacles && (
-                    <div className="text-[11px] text-amber-800 bg-amber-50/70 p-2.5 rounded-xl border border-amber-200/50">
-                      <span className="font-bold">Kendala: </span>
-                      {log.obstacles}
-                    </div>
-                  )}
-                </div>
-
-                <div className="space-y-2">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                    Bukti dokumentasi ({log.attachments?.length ?? 0})
-                  </p>
-                  <AttachmentGallery
-                    items={log.attachments ?? []}
-                    emptyText="Peserta belum melampirkan bukti untuk logbook ini."
-                  />
-                </div>
-                <div className="pt-2 border-t border-zinc-100 flex items-center justify-end gap-2">
-                  <button
-                    onClick={() => {
-                      setSelectedLog(log);
-                      setReviewNote('');
-                    }}
-                    className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 transition cursor-pointer flex items-center gap-1.5"
-                  >
-                    <i className="fa-solid fa-rotate-left"></i>
-                    <span>Minta Revisi</span>
-                  </button>
-
-                  <button
-                    onClick={() => handleApprove(log.id)}
-                    disabled={isSubmittingReview}
-                    className="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs transition cursor-pointer flex items-center gap-1.5"
-                  >
-                    <i className="fa-solid fa-check"></i>
-                    <span>Setujui Logbook</span>
-                  </button>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {/* Tab 2: Sudah Disetujui */}
-      {activeTab === 'approved' && (
-        <div className="bg-white rounded-3xl p-5 border border-zinc-200/80 shadow-xs space-y-4">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-zinc-200 text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
-                  <th className="py-3 px-3">Tanggal</th>
-                  <th className="py-3 px-3">Nama Peserta</th>
-                  <th className="py-3 px-3">Judul Kegiatan</th>
-                  <th className="py-3 px-3">Diverifikasi Oleh</th>
-                  <th className="py-3 px-3 text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-100">
-                {shownApproved.map((log) => (
-                  <tr key={log.id} className="hover:bg-zinc-50/80 transition">
-                    <td className="py-3 px-3 font-medium text-zinc-600 whitespace-nowrap">
-                      {log.date}
-                    </td>
-                    <td className="py-3 px-3 font-bold text-[#111827]">
-                      {log.profiles?.name || 'Peserta'}
-                    </td>
-                    <td className="py-3 px-3 max-w-xs truncate text-zinc-800">
-                      {log.title}
-                    </td>
-                    <td className="py-3 px-3 text-zinc-500">
-                      {log.reviewed_by || 'Mentor'}
-                    </td>
-                    <td className="py-3 px-3 text-right">
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                        Disetujui
+                  <div className="ml-weeks" aria-label={`Pengisian ${NAMES_ID[month.m]} ${month.y}`}>
+                    {cells.map((c) => (
+                      <span key={c.no} className={`ml-cell ${c.tone}`} title={`Minggu ${c.no}`}>
+                        M{c.no} {c.future ? '–' : `${c.filled}/${c.total}`}
                       </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    ))}
+                  </div>
+
+                  <div className="kc-stats">
+                    <div><span>Logbook</span><b>{s.total}</b></div>
+                    <div><span>Bukti</span><b>{s.bukti}</b></div>
+                    <div><span>Jam</span><b>{Math.round(s.minutes / 60)}</b></div>
+                  </div>
+
+                  <div className="kc-card-foot">
+                    <span className="kc-small kc-muted">Terakhir mengisi: {shortDate(s.last)}</span>
+                    <button
+                      type="button"
+                      className="kc-btn kc-btn-primary"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openIntern(p.id);
+                      }}
+                    >
+                      Lihat laporan <i className="fa-solid fa-arrow-right" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
           </div>
-        </div>
+        </>
       )}
-
-      {/* Modal Minta Revisi */}
-      {selectedLog && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <h3 className="text-sm font-bold text-[#111827]">Catatan Revisi Logbook</h3>
-              <button
-                onClick={() => setSelectedLog(null)}
-                className="text-zinc-400 hover:text-zinc-600 text-sm cursor-pointer"
-              >
-                <i className="fa-solid fa-xmark"></i>
-              </button>
-            </div>
-
-            <form onSubmit={handleRevision} className="space-y-3.5 text-xs">
-              <p className="text-zinc-600">
-                Tuliskan bagian mana yang perlu diperbaiki oleh{' '}
-                <strong className="text-[#111827]">{selectedLog.profiles?.name || 'Peserta'}</strong> untuk logbook tanggal{' '}
-                <strong>{selectedLog.date}</strong>:
-              </p>
-
-              <textarea
-                required
-                rows={4}
-                value={reviewNote}
-                onChange={(e) => setReviewNote(e.target.value)}
-                placeholder="Contoh: Tolong uraikan lebih detail hasil analisis sistem dan kendala teknis yang dihadapi..."
-                className="w-full rounded-xl bg-[#F4F7F6] p-3 text-xs text-[#111827] border-0 focus:ring-2 focus:ring-amber-600"
-              />
-
-              <div className="pt-2 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedLog(null)}
-                  className="px-4 py-2 rounded-xl text-zinc-600 font-semibold hover:bg-zinc-100"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingReview}
-                  className="bg-rose-600 text-white font-bold px-4 py-2 rounded-xl hover:bg-rose-700 shadow-xs"
-                >
-                  {isSubmittingReview ? 'Mengirim...' : 'Kirim Catatan Revisi'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <MentorStyles />
     </div>
+  );
+}
+
+function MentorStyles() {
+  return (
+    <style>{`
+      .ml-weeks { display: flex; flex-wrap: wrap; gap: 6px; }
+      .ml-cell { display: inline-block; padding: 3px 9px; border-radius: 999px; font-weight: 700; font-size: 11.5px; }
+      .ml-ok { background: #dcfce7; color: #166534; }
+      .ml-part { background: #fef3c7; color: #92400e; }
+      .ml-miss { background: #fee2e2; color: #b91c1c; }
+      .ml-future { background: #f3f4f6; color: #9ca3af; }
+      .ml-missing { display: grid; gap: 4px; font-size: 12px; }
+      .ml-good-text { color: #166534; }
+      .ml-bad-text { color: #b91c1c; }
+    `}</style>
   );
 }

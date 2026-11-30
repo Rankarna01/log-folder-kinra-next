@@ -25,7 +25,6 @@ export function Sidebar({
   const isMentorDashboard = pathname === '/mentor';
   const isMentorReview = pathname === '/mentor/review';
   const isMentorInterns = pathname === '/mentor/interns';
-  const isMentorLaporan = pathname === '/mentor/laporan';
 
   const isAdminDashboard = pathname === '/admin';
   const isAdminInterns = pathname === '/admin/interns';
@@ -148,18 +147,6 @@ export function Sidebar({
               >
                 <i className="fa-solid fa-users text-sm w-4 text-center"></i>
                 <span>Anak Magang Bimbingan</span>
-              </Link>
-
-              <Link
-                href="/mentor/laporan"
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${
-                  isMentorLaporan
-                    ? 'bg-white text-[#008187] shadow-xs'
-                    : 'text-white/85 hover:bg-white/15 hover:text-white'
-                }`}
-              >
-                <i className="fa-solid fa-file-pdf text-sm w-4 text-center"></i>
-                <span>Laporan Anak Magang</span>
               </Link>
             </div>
           )}
@@ -542,14 +529,12 @@ export function FloatingDock({
     const isMentor = pathname === '/mentor';
     const isReview = pathname === '/mentor/review';
     const isInterns = pathname === '/mentor/interns';
-    const isLaporan = pathname === '/mentor/laporan';
     const isProfile = pathname.startsWith('/profile');
 
     items = [
       { href: '/mentor', label: 'Home', icon: 'fa-solid fa-chart-line', isActive: isMentor },
       { href: '/mentor/review', label: 'Review', icon: 'fa-solid fa-clipboard-check', isActive: isReview },
       { href: '/mentor/interns', label: 'Magang', icon: 'fa-solid fa-users', isActive: isInterns },
-      { href: '/mentor/laporan', label: 'Laporan', icon: 'fa-solid fa-file-pdf', isActive: isLaporan },
       { href: '/profile', label: 'Profil', icon: 'fa-regular fa-user', activeIcon: 'fa-solid fa-user', isActive: isProfile },
     ];
   } else if (userRole === 'admin') {

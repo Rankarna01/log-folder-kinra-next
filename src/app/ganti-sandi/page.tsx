@@ -45,7 +45,7 @@ export default function GantiSandiPage() {
       return;
     }
     if (password === DEFAULT_PASSWORD) {
-      setErrorMsg('Pilih kata sandi yang berbeda dari kata sandi awal (password123).');
+      setErrorMsg('Pilih kata sandi yang berbeda dari kata sandi awal (@Kinra2026).');
       return;
     }
     if (password !== confirm) {

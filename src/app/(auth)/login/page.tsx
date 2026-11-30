@@ -125,11 +125,19 @@ export default function LoginPage() {
     }
     setLoginEmail(json.email ?? '');
     if (json.state === 'pending') {
-      // Akun lama yang belum pernah diaktifkan: minta kata sandi dua kali
-      setStep('create');
-      setConfirm('');
-      setErrorMsg('Pertama kali masuk. Buat kata sandi lalu ulangi di kolom bawah.');
-      setLoading(false);
+      // Akun lama yang belum aktif: masuk dengan kata sandi awal, lalu diarahkan ke ganti kata sandi
+      const act = await fetch('/api/auth/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier, password }),
+      });
+      const aj = (await act.json().catch(() => ({}))) as { error?: string; email?: string };
+      if (!act.ok) {
+        setErrorMsg(aj.error || 'Kata sandi salah. Periksa kembali kata sandi Anda.');
+        setLoading(false);
+        return;
+      }
+      await finishLogin(aj.email ?? json.email ?? '', password, identifier);
       return;
     }
     await finishLogin(json.email ?? '', password, identifier);

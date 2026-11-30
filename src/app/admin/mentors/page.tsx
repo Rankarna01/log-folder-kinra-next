@@ -244,7 +244,7 @@ export default function AdminMentorsPage() {
       toast.success(
         draft.id
           ? `Data ${payload.name} diperbarui.`
-          : `${payload.name} terdaftar. Login dengan NIK dan kata sandi awal password123.`,
+          : `${payload.name} terdaftar. Login dengan NIK dan kata sandi awal @Kinra2026.`,
         draft.id ? 'Mentor diperbarui' : 'Mentor ditambahkan'
       );
       setDraft(null);
@@ -484,7 +484,7 @@ export default function AdminMentorsPage() {
                     type={showPassword ? 'text' : 'password'}
                     value={draft.password ?? ''}
                     onChange={(e) => setDraft({ ...draft, password: e.target.value })}
-                    placeholder={draft.id ? 'Kosongkan jika tidak ingin mengubah kata sandi' : 'Minimal 8 karakter (default: password123)'}
+                    placeholder={draft.id ? 'Kosongkan jika tidak ingin mengubah kata sandi' : 'Minimal 8 karakter (default: @Kinra2026)'}
                     autoComplete="new-password"
                     style={{ paddingRight: 42 }}
                   />
@@ -511,7 +511,7 @@ export default function AdminMentorsPage() {
                 <p className="kc-help">
                   {draft.id
                     ? 'Isi minimal 8 karakter jika ingin mereset kata sandi login mentor ini.'
-                    : 'Bisa dikosongkan untuk menggunakan kata sandi bawaan (password123).'}
+                    : 'Bisa dikosongkan untuk menggunakan kata sandi bawaan (@Kinra2026).'}
                 </p>
               </div>
               <label className="kc-check">

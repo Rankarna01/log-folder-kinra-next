@@ -206,7 +206,7 @@ export default function AdminInternsPage() {
           password: pwd || undefined,
         });
         toast.success(
-          `${draft.name.trim()} terdaftar. Login dengan NIK dan kata sandi ${pwd ? 'yang ditentukan' : 'awal password123'}.`,
+          `${draft.name.trim()} terdaftar. Login dengan NIK dan kata sandi ${pwd ? 'yang ditentukan' : 'awal @Kinra2026'}.`,
           'Anak magang ditambahkan'
         );
       }
@@ -419,7 +419,7 @@ export default function AdminInternsPage() {
                     type={showPassword ? 'text' : 'password'}
                     value={draft.password ?? ''}
                     onChange={(e) => setDraft({ ...draft, password: e.target.value })}
-                    placeholder={draft.profileId ? 'Kosongkan jika tidak ingin mengubah kata sandi' : 'Minimal 8 karakter (default: password123)'}
+                    placeholder={draft.profileId ? 'Kosongkan jika tidak ingin mengubah kata sandi' : 'Minimal 8 karakter (default: @Kinra2026)'}
                     autoComplete="new-password"
                     style={{ paddingRight: 42 }}
                   />
@@ -446,7 +446,7 @@ export default function AdminInternsPage() {
                 <p className="kc-help">
                   {draft.profileId
                     ? 'Isi minimal 8 karakter jika ingin mereset kata sandi login anak magang ini.'
-                    : 'Bisa dikosongkan untuk menggunakan kata sandi bawaan (password123).'}
+                    : 'Bisa dikosongkan untuk menggunakan kata sandi bawaan (@Kinra2026).'}
                 </p>
               </div>
 

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
-import { MIN_PASSWORD_LENGTH } from '@/lib/auth/password';
+import { DEFAULT_PASSWORD } from '@/lib/auth/password';
 import { findLoginUser, resolveIdentifier } from '@/lib/auth/identifier';
 
 /**
@@ -19,8 +19,9 @@ export async function POST(req: Request) {
   const resolved = resolveIdentifier(body.identifier ?? '');
   const password = body.password ?? '';
   if (!resolved) return NextResponse.json({ error: 'Masukkan NIK, ID admin, atau email.' }, { status: 400 });
-  if (password.length < MIN_PASSWORD_LENGTH) {
-    return NextResponse.json({ error: `Kata sandi minimal ${MIN_PASSWORD_LENGTH} karakter.` }, { status: 400 });
+  // Akun lama yang belum aktif masuk dengan kata sandi awal, lalu wajib menggantinya
+  if (password !== DEFAULT_PASSWORD) {
+    return NextResponse.json({ error: 'Kata sandi salah. Periksa kembali kata sandi Anda.' }, { status: 401 });
   }
 
   const admin = createAdminClient(url, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
@@ -42,8 +43,8 @@ export async function POST(req: Request) {
   }
 
   const { error } = await admin.auth.admin.updateUserById(found.id, {
-    password,
-    user_metadata: { ...found.user_metadata, pending_activation: false },
+    password: DEFAULT_PASSWORD,
+    user_metadata: { ...found.user_metadata, pending_activation: false, must_change_password: true },
   });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 

@@ -437,7 +437,7 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
           )}
         </div>
 
-        <aside className="rp-side">
+        <aside className="rp-below">
           <div className="rp-sec">{tpl.headings.summary}</div>
           <ul>
             <li>Hari tercatat: <b>{summary.total}</b>{days.length ? <> dari {days.length} hari</> : null}</li>
@@ -482,6 +482,20 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
           <p>{tpl.signRight}</p>
           <div className="rp-sign-space" />
           <p className="rp-sign-name">{profile?.mentor_name || '–'}</p>
+        </div>
+      </div>
+
+      <div className="rp-footer" aria-hidden="true">
+        <div className="rp-footer-legend">
+          <span className="rp-footer-title">Status Capaian</span>
+          {STATUS_OPTIONS.map((o) => (
+            <span key={o.key}><i style={{ background: o.color }} /> {o.name}</span>
+          ))}
+        </div>
+        <div className="rp-footer-bar">
+          <span style={{ background: '#3a6b37', flex: 4 }} />
+          <span style={{ background: '#e8b84a', flex: 3 }} />
+          <span style={{ background: '#4f7fc0', flex: 3 }} />
         </div>
       </div>
 
@@ -606,7 +620,16 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
         .rp-st-future { background: #f8faf9; color: #aaa !important; border: 1px dashed #ccc; }
         .rp-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 9px; color: #555; margin: 5px 0 0; }
         .rp-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: middle; }
-        .rp-body { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; margin-top: 8px; }
+        .rp-body { display: block; margin-top: 8px; }
+        .rp-below { margin-top: 14px; }
+        .rp-below ul { margin: 0 0 6px 16px; padding: 0; }
+        .rp-below li { margin-bottom: 4px; line-height: 1.4; word-break: break-word; }
+        .rp-footer { margin-top: 18px; }
+        .rp-footer-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 9px; color: #444; margin-bottom: 6px; }
+        .rp-footer-title { font-weight: 600; margin-right: 4px; }
+        .rp-footer-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+        .rp-footer-bar { display: flex; height: 6px; width: 100%; }
+        .rp-footer-bar span { display: block; height: 100%; }
         .rp-side { border-left: 1px dashed #aaa; padding-left: 12px; }
         .rp-sec { background: #2f6b36; color: #fff; text-align: center; font-weight: 700; padding: 3.5px; margin: 5px 0; font-size: 10.5px; }
         .rp-side ul { margin: 0 0 4px 14px; padding: 0; }
@@ -700,7 +723,9 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
           .rp-detail thead {
             display: table-header-group !important;
           }
-          .rp-detail tr, .rp-ident tr, .rp-ptable tr, .rp-side li, .rp-sign, .rp-prog {
+          .rp-sheet { padding-bottom: 22mm !important; }
+          .rp-footer { position: fixed !important; left: 0 !important; right: 0 !important; bottom: 0 !important; margin: 0 !important; padding: 0 8mm 3mm !important; background: #fff !important; }
+          .rp-detail tr, .rp-ident tr, .rp-ptable tr, .rp-side li, .rp-below li, .rp-sign, .rp-prog {
             break-inside: avoid !important;
             page-break-inside: avoid !important;
           }

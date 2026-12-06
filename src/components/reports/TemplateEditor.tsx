@@ -247,7 +247,7 @@ export function TemplateEditor({ name, onNameChange, draft, onChange, isNew, sav
             </div>
 
             <p className="kc-small kc-muted" style={{ margin: 0 }}>
-              Tiap aktivitas punya status (titik warna) dan warna sel per minggu untuk baris Target dan Real.
+              Isian di sini menjadi nilai awal. Untuk mengisi progres tiap minggu, buka tab Mingguan lalu tekan Atur progres minggu ini.
             </p>
             <ul className="kc-attn" style={{ margin: 0 }}>
               {draft.progress.rows.map((r, i) => (

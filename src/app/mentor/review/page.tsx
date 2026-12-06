@@ -8,6 +8,7 @@ import { PageHead, Skeleton, EmptyState } from '@/components/ui/Kit';
 import { ReportSheet, NAMES_ID, fmtLong, parseIso, toIso } from '@/components/reports/ReportSheet';
 import { DEFAULT_TEMPLATE, REPORTING_START, normalizeTemplate, type TemplateConfig } from '@/lib/reports/template';
 import type { Logbook, Mentor, Profile } from '@/types/database';
+import { applyWeekly, parseWeekly, weekKey, type WeeklyProgress } from '@/lib/reports/weekly';
 
 type SavedTemplate = { id: string; name: string; config: TemplateConfig };
 type Period = { start: Date; end: Date; days: Date[]; label: string; kind: string; valid: boolean };
@@ -237,8 +238,30 @@ export default function MentorReviewPage() {
     return logs.filter((l) => l.user_id === internId && l.date >= s && l.date <= e);
   }, [logs, internId, period]);
 
-  const templateConfig =
+  const baseTemplate =
     templateKey === 'standar' ? DEFAULT_TEMPLATE : templates.find((t) => t.id === templateKey)?.config ?? DEFAULT_TEMPLATE;
+
+  // Isian progres anak magang untuk minggu yang dipilih (bukan untuk rentang tanggal)
+  const [internWeekly, setInternWeekly] = useState<WeeklyProgress | null>(null);
+  const internWeekKey = weekKey(period.start);
+  useEffect(() => {
+    if (!internId || useRange) return;
+    let active = true;
+    supabase
+      .from('report_weekly_progress')
+      .select('progress,sections')
+      .eq('user_id', internId)
+      .eq('week_start', internWeekKey)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (active) setInternWeekly(error ? null : parseWeekly(data));
+      });
+    return () => {
+      active = false;
+    };
+  }, [supabase, internId, internWeekKey, useRange]);
+
+  const templateConfig = useRange ? baseTemplate : applyWeekly(baseTemplate, internWeekly);
 
   const sendRevision = async (logId: string) => {
     setSavingRevision(true);

@@ -11,6 +11,8 @@ import { DateRangeModal } from '@/components/reports/DateRangeModal';
 import { DEFAULT_TEMPLATE, normalizeTemplate, weekNumberOfMonth, type TemplateConfig } from '@/lib/reports/template';
 import { exportReportToPdf } from '@/lib/reports/exportPdf';
 import { exportReportToWord } from '@/lib/reports/exportWord';
+import { applyWeekly, parseWeekly, weekKey, weeklyFromTemplate, type WeeklyProgress } from '@/lib/reports/weekly';
+import { WeeklyProgressEditor } from '@/components/reports/WeeklyProgressEditor';
 import type { Logbook, Profile } from '@/types/database';
 
 type Tab = 'mingguan' | 'rentang' | 'template';
@@ -41,6 +43,12 @@ export default function ReportsPage() {
   const [showRangePicker, setShowRangePicker] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportingWord, setExportingWord] = useState(false);
+
+  // Isian progres khusus minggu yang sedang dilihat
+  const [weekly, setWeekly] = useState<WeeklyProgress | null>(null);
+  const [weeklyReady, setWeeklyReady] = useState(true);
+  const [weeklyEditing, setWeeklyEditing] = useState(false);
+  const [savingWeekly, setSavingWeekly] = useState(false);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -114,6 +122,27 @@ export default function ReportsPage() {
     };
   }, [anchor]);
 
+  const currentWeekKey = weekKey(week.start);
+
+  useEffect(() => {
+    if (!profile?.id) return;
+    let active = true;
+    supabase
+      .from('report_weekly_progress')
+      .select('progress,sections')
+      .eq('user_id', profile.id)
+      .eq('week_start', currentWeekKey)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (!active) return;
+        setWeeklyReady(!error);
+        setWeekly(error ? null : parseWeekly(data));
+      });
+    return () => {
+      active = false;
+    };
+  }, [supabase, profile?.id, currentWeekKey]);
+
   // Periode rentang bebas
   const range = useMemo(() => {
     const s = parseIso(rangeStart);
@@ -150,6 +179,31 @@ export default function ReportsPage() {
   );
 
   const activeConfig = cardItems.find((c) => c.key === activeKey)?.config ?? DEFAULT_TEMPLATE;
+  // Mingguan: blok progres memakai isian minggu ini bila ada; tanpa isian, template dipakai apa adanya
+  const sheetConfig = tab === 'rentang' ? activeConfig : applyWeekly(activeConfig, weekly);
+
+  const saveWeekly = async (value: WeeklyProgress) => {
+    if (!profile?.id) return;
+    setSavingWeekly(true);
+    const { error } = await supabase.from('report_weekly_progress').upsert(
+      {
+        user_id: profile.id,
+        week_start: currentWeekKey,
+        progress: value.progress,
+        sections: value.sections,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id,week_start' }
+    );
+    setSavingWeekly(false);
+    if (error) {
+      toast.error(error.message, 'Progres minggu ini gagal disimpan');
+      return;
+    }
+    setWeekly(value);
+    setWeeklyEditing(false);
+    toast.success('Progres minggu ini disimpan. Minggu lain tidak berubah.');
+  };
   const cloneDefault = (): TemplateConfig => JSON.parse(JSON.stringify(DEFAULT_TEMPLATE));
 
   const openEditor = (key: string) => {
@@ -189,7 +243,7 @@ export default function ReportsPage() {
     try {
       const nameSafe = (profile?.name || 'Peserta').trim().replace(/[\s/\\?%*:|"<>]+/g, '_');
       await exportReportToWord({
-        config: activeConfig,
+        config: sheetConfig,
         profile,
         logs: periodLogs,
         daysCount: active.days.length,
@@ -299,6 +353,22 @@ export default function ReportsPage() {
               <i className="fa-solid fa-chevron-right" aria-hidden="true"></i>
             </button>
             <input type="date" value={anchor} max={todayIso()} onChange={(e) => e.target.value && setAnchor(e.target.value)} aria-label="Pilih tanggal dalam minggu" className="kc-small" />
+            <button
+              type="button"
+              className="kc-btn kc-btn-primary"
+              onClick={() => setWeeklyEditing(true)}
+              disabled={!weeklyReady || !profile}
+              title="Isi persentase, aktivitas, timeline, dan Update/PICA/Next Actions khusus minggu ini"
+            >
+              <i className="fa-solid fa-sliders" aria-hidden="true"></i> Atur progres minggu ini
+            </button>
+            <span className="kc-small kc-muted">
+              {!weeklyReady
+                ? 'Jalankan migrasi 20261206000000_report_weekly_progress.sql untuk menyimpan progres per minggu.'
+                : weekly
+                  ? 'Progres minggu ini sudah diatur.'
+                  : 'Minggu ini memakai isian template.'}
+            </span>
           </div>
         )}
 
@@ -378,12 +448,23 @@ export default function ReportsPage() {
         <Skeleton height={420} />
       ) : tab === 'rentang' && !range.valid ? null : (
         <ReportSheet
-          config={activeConfig}
+          config={sheetConfig}
           profile={profile}
           logs={periodLogs}
           days={active.days}
           periodText={tab === 'rentang' ? range.label : `${fmtLong(week.start)} – ${fmtLong(week.end)}`}
           kindText={tab === 'rentang' ? 'Rentang tanggal' : 'Mingguan'}
+        />
+      )}
+
+      {weeklyEditing && (
+        <WeeklyProgressEditor
+          weekLabel={week.label}
+          initial={weekly ?? weeklyFromTemplate(activeConfig)}
+          fromTemplate={!weekly}
+          saving={savingWeekly}
+          onSave={saveWeekly}
+          onClose={() => setWeeklyEditing(false)}
         />
       )}
 

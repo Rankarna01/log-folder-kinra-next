@@ -1,14 +1,19 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { CELL_OPTIONS, STATUS_OPTIONS, WEEKS, type CellColor, type ProgressRow, type StatusKey } from '@/lib/reports/template';
+import { CELL_OPTIONS, STATUS_OPTIONS, WEEKS, workdaysRangeShort, type CellColor, type ProgressRow, type StatusKey } from '@/lib/reports/template';
 import type { WeeklyProgress } from '@/lib/reports/weekly';
 
 type Props = {
   weekLabel: string;
+  days?: Date[];
   initial: WeeklyProgress;
   /** true bila minggu ini belum punya isian sendiri (isian diambil dari template). */
   fromTemplate: boolean;
+  hasPrevWeek?: boolean;
+  prevWeekLabel?: string | null;
+  onCopyPrev?: () => Pick<WeeklyProgress, 'progress' | 'sections'> | null;
+  onReset?: () => void;
   saving: boolean;
   onSave: (value: WeeklyProgress) => void;
   onClose: () => void;
@@ -31,8 +36,34 @@ const emptyRow = (): ProgressRow => ({
 });
 
 /** Atur isian blok progres untuk satu minggu saja: persentase, aktivitas, warna timeline, dan bagian teks. */
-export function WeeklyProgressEditor({ weekLabel, initial, fromTemplate, saving, onSave, onClose }: Props) {
+export function WeeklyProgressEditor({
+  weekLabel,
+  days,
+  initial,
+  fromTemplate,
+  hasPrevWeek,
+  prevWeekLabel,
+  onCopyPrev,
+  onReset,
+  saving,
+  onSave,
+  onClose,
+}: Props) {
   const [value, setValue] = useState<WeeklyProgress>(initial);
+  const shortWorkdays = days && days.length ? workdaysRangeShort(days) : '';
+
+  const handleCopyPrev = () => {
+    if (!onCopyPrev) return;
+    const copied = onCopyPrev();
+    if (copied) {
+      setValue((v) => ({
+        ...v,
+        hasProgress: true,
+        progress: JSON.parse(JSON.stringify(copied.progress)),
+        sections: JSON.parse(JSON.stringify(copied.sections)),
+      }));
+    }
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !saving && onClose();
@@ -74,9 +105,52 @@ export function WeeklyProgressEditor({ weekLabel, initial, fromTemplate, saving,
           </button>
         </div>
 
+        {(hasPrevWeek || !fromTemplate) && (
+          <div className="flex flex-wrap items-center gap-2 mb-4 p-2.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--line-2)]">
+            {hasPrevWeek && onCopyPrev && (
+              <button
+                type="button"
+                className="kc-btn text-xs hover:border-[#008187] hover:text-[#008187]"
+                onClick={handleCopyPrev}
+                disabled={saving}
+                title={prevWeekLabel ? `Salin progres & PICA dari ${prevWeekLabel}` : 'Salin dari minggu sebelumnya'}
+              >
+                <i className="fa-regular fa-copy" aria-hidden="true"></i>
+                <span>Salin progres minggu lalu</span>
+              </button>
+            )}
+            {!fromTemplate && onReset && (
+              <button
+                type="button"
+                className="kc-btn text-xs text-rose-600 hover:bg-rose-50 hover:border-rose-200"
+                onClick={onReset}
+                disabled={saving}
+              >
+                <i className="fa-solid fa-rotate-left" aria-hidden="true"></i>
+                <span>Reset progres ke template dasar</span>
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-2 md:grid-cols-2" style={{ marginBottom: 14 }}>
           <label className="kc-small">
-            Label persentase
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>Label persentase</span>
+              {shortWorkdays && !value.progress.percentLabel.includes(shortWorkdays) && (
+                <button
+                  type="button"
+                  className="px-2 py-0.5 rounded-lg text-[10.5px] font-semibold bg-[#008187]/10 text-[#008187] hover:bg-[#008187]/20 transition cursor-pointer"
+                  onClick={() =>
+                    setProgress({
+                      percentLabel: `S.d saat ini (${shortWorkdays})`,
+                    })
+                  }
+                >
+                  + S.d saat ini ({shortWorkdays})
+                </button>
+              )}
+            </div>
             <input className={fieldClass} style={{ marginTop: 4 }} value={value.progress.percentLabel} onChange={(e) => setProgress({ percentLabel: e.target.value })} />
           </label>
           <label className="kc-small">

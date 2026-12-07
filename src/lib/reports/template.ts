@@ -27,7 +27,7 @@ export const COLUMN_OPTIONS: { key: ColumnKey; name: string }[] = [
   { key: 'review_notes', name: 'Catatan mentor' },
 ];
 
-export type IdentitySource = 'name' | 'division' | 'position' | 'mentor' | 'period' | 'kind';
+export type IdentitySource = 'name' | 'division' | 'position' | 'mentor' | 'period' | 'workdays' | 'week_no' | 'kind';
 
 export const IDENTITY_OPTIONS: { source: IdentitySource; name: string }[] = [
   { source: 'name', name: 'Nama peserta' },
@@ -35,6 +35,8 @@ export const IDENTITY_OPTIONS: { source: IdentitySource; name: string }[] = [
   { source: 'position', name: 'Posisi' },
   { source: 'mentor', name: 'Mentor' },
   { source: 'period', name: 'Periode' },
+  { source: 'workdays', name: 'Periode hari kerja (Sen–Jum)' },
+  { source: 'week_no', name: 'Minggu ke-' },
   { source: 'kind', name: 'Jenis laporan' },
 ];
 
@@ -168,3 +170,63 @@ export function weekNumberOfMonth(monday: Date): number {
 
 /** Pelaporan logbook dimulai minggu ke-3 November 2026. Minggu sebelumnya tidak dihitung sebagai belum mengisi. */
 export const REPORTING_START = '2026-11-16';
+
+const MONTHS_ID = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+/** Rentang hari kerja (Senin–Jumat) format pendek, misalnya "30 Nov – 4 Des". */
+export function workdaysRangeShort(days: Date[]): string {
+  if (!days.length) return '–';
+  const work = days.filter((d) => d.getDay() !== 0 && d.getDay() !== 6);
+  const list = work.length ? work : days;
+  const s = list[0];
+  const e = list[list.length - 1];
+  const fmt = (d: Date) => `${d.getDate()} ${MONTHS_ID[d.getMonth()].slice(0, 3)}`;
+  return s.getTime() === e.getTime() ? fmt(s) : `${fmt(s)} – ${fmt(e)}`;
+}
+
+/** Rentang hari kerja format panjang, misalnya "30 November 2026 – 4 Desember 2026". */
+export function workdaysRangeLong(days: Date[]): string {
+  if (!days.length) return '–';
+  const work = days.filter((d) => d.getDay() !== 0 && d.getDay() !== 6);
+  const list = work.length ? work : days;
+  const s = list[0];
+  const e = list[list.length - 1];
+  const fmt = (d: Date) => `${d.getDate()} ${MONTHS_ID[d.getMonth()]} ${d.getFullYear()}`;
+  return s.getTime() === e.getTime() ? fmt(s) : `${fmt(s)} – ${fmt(e)}`;
+}
+
+/** Label minggu ke- untuk daftar hari tertentu. */
+export function weekNoTextFromDays(days: Date[]): string {
+  if (!days.length) return '–';
+  const d = days[0];
+  const mon = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
+  return `Minggu ke-${weekNumberOfMonth(mon)} (${MONTHS_ID[mon.getMonth()]} ${mon.getFullYear()})`;
+}
+
+/** Mengisi nilai kolom header otomatis berdasarkan profil dan periode aktif. */
+export function resolveIdentityValue(
+  source: IdentitySource,
+  profile: { name?: string | null; division?: string | null; position?: string | null; mentor_name?: string | null } | null,
+  periodText: string,
+  kindText: string,
+  days?: Date[]
+): string {
+  switch (source) {
+    case 'name':
+      return profile?.name || '–';
+    case 'division':
+      return profile?.division || '–';
+    case 'position':
+      return profile?.position || '–';
+    case 'mentor':
+      return profile?.mentor_name || '–';
+    case 'period':
+      return periodText;
+    case 'workdays':
+      return days && days.length ? workdaysRangeLong(days) : periodText;
+    case 'week_no':
+      return days && days.length ? weekNoTextFromDays(days) : kindText;
+    case 'kind':
+      return kindText;
+  }
+}

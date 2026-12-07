@@ -238,10 +238,7 @@ export default function MentorReviewPage() {
     return logs.filter((l) => l.user_id === internId && l.date >= s && l.date <= e);
   }, [logs, internId, period]);
 
-  const baseTemplate =
-    templateKey === 'standar' ? DEFAULT_TEMPLATE : templates.find((t) => t.id === templateKey)?.config ?? DEFAULT_TEMPLATE;
-
-  // Isian progres anak magang untuk minggu yang dipilih (bukan untuk rentang tanggal)
+  // Isian laporan per minggu milik anak magang (header, progres, tata letak; tidak dipakai di rentang tanggal)
   const [internWeekly, setInternWeekly] = useState<WeeklyProgress | null>(null);
   const internWeekKey = weekKey(period.start);
   useEffect(() => {
@@ -260,6 +257,13 @@ export default function MentorReviewPage() {
       active = false;
     };
   }, [supabase, internId, internWeekKey, useRange]);
+
+  const effectiveBaseKey =
+    !useRange && templateKey === 'standar' && internWeekly?.templateKey ? internWeekly.templateKey : templateKey;
+  const baseTemplate =
+    effectiveBaseKey === 'standar'
+      ? DEFAULT_TEMPLATE
+      : templates.find((t) => t.id === effectiveBaseKey)?.config ?? DEFAULT_TEMPLATE;
 
   const templateConfig = useRange ? baseTemplate : applyWeekly(baseTemplate, internWeekly);
 

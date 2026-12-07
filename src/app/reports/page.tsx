@@ -11,8 +11,21 @@ import { DateRangeModal } from '@/components/reports/DateRangeModal';
 import { DEFAULT_TEMPLATE, normalizeTemplate, weekNumberOfMonth, type TemplateConfig } from '@/lib/reports/template';
 import { exportReportToPdf } from '@/lib/reports/exportPdf';
 import { exportReportToWord } from '@/lib/reports/exportWord';
-import { applyWeekly, parseWeekly, weekKey, weeklyFromTemplate, type WeeklyProgress } from '@/lib/reports/weekly';
+import {
+  applyWeekly,
+  parseWeekly,
+  serializeWeeklyForDb,
+  weekKey,
+  weeklyFromTemplate,
+  weeklyHeaderFromTemplate,
+  weeklyLayoutFromTemplate,
+  type WeeklyHeaderConfig,
+  type WeeklyLayoutConfig,
+  type WeeklyProgress,
+} from '@/lib/reports/weekly';
 import { WeeklyProgressEditor } from '@/components/reports/WeeklyProgressEditor';
+import { WeeklyHeaderEditor } from '@/components/reports/WeeklyHeaderEditor';
+import { WeeklyLayoutEditor } from '@/components/reports/WeeklyLayoutEditor';
 import type { Logbook, Profile } from '@/types/database';
 
 type Tab = 'mingguan' | 'rentang' | 'template';
@@ -44,10 +57,10 @@ export default function ReportsPage() {
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportingWord, setExportingWord] = useState(false);
 
-  // Isian progres khusus minggu yang sedang dilihat
-  const [weekly, setWeekly] = useState<WeeklyProgress | null>(null);
+  // Pengaturan laporan khusus minggu yang sedang dilihat (disimpan per week_start)
+  const [weeklyByStart, setWeeklyByStart] = useState<Record<string, WeeklyProgress>>({});
   const [weeklyReady, setWeeklyReady] = useState(true);
-  const [weeklyEditing, setWeeklyEditing] = useState(false);
+  const [weeklyEditing, setWeeklyEditing] = useState<'header' | 'progress' | 'layout' | null>(null);
   const [savingWeekly, setSavingWeekly] = useState(false);
 
   useEffect(() => {
@@ -70,10 +83,11 @@ export default function ReportsPage() {
         return;
       }
 
-      const [{ data: prof }, { data: logbooks }, { data: tpls, error: tplErr }] = await Promise.all([
+      const [{ data: prof }, { data: logbooks }, { data: tpls, error: tplErr }, { data: weeklies, error: weekErr }] = await Promise.all([
         supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
         supabase.from('logbooks').select('*, attachments(*)').eq('user_id', user.id).order('date', { ascending: true }),
         supabase.from('report_templates').select('id,name,config').order('created_at', { ascending: true }),
+        supabase.from('report_weekly_progress').select('week_start,progress,sections').eq('user_id', user.id).order('week_start', { ascending: true }),
       ]);
 
       if (prof) setProfile(prof as Profile);
@@ -82,6 +96,19 @@ export default function ReportsPage() {
         setTemplatesReady(false);
       } else {
         setTemplates((tpls ?? []).map((t) => ({ id: t.id, name: t.name, config: normalizeTemplate(t.config) })));
+      }
+      if (weekErr) {
+        setWeeklyReady(false);
+      } else {
+        setWeeklyReady(true);
+        const map: Record<string, WeeklyProgress> = {};
+        (weeklies ?? []).forEach((row) => {
+          const parsed = parseWeekly(row);
+          if (parsed && row.week_start) {
+            map[row.week_start] = parsed;
+          }
+        });
+        setWeeklyByStart(map);
       }
       setLoading(false);
     },
@@ -123,25 +150,23 @@ export default function ReportsPage() {
   }, [anchor]);
 
   const currentWeekKey = weekKey(week.start);
+  const weekly = weeklyByStart[currentWeekKey] ?? null;
 
-  useEffect(() => {
-    if (!profile?.id) return;
-    let active = true;
-    supabase
-      .from('report_weekly_progress')
-      .select('progress,sections')
-      .eq('user_id', profile.id)
-      .eq('week_start', currentWeekKey)
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (!active) return;
-        setWeeklyReady(!error);
-        setWeekly(error ? null : parseWeekly(data));
-      });
-    return () => {
-      active = false;
+  // Minggu tersimpan paling dekat sebelum minggu aktif (untuk "Salin dari minggu lalu")
+  const prevWeeklyEntry = useMemo(() => {
+    const keys = Object.keys(weeklyByStart)
+      .filter((k) => k < currentWeekKey)
+      .sort();
+    const prevKey = keys[keys.length - 1];
+    if (!prevKey) return null;
+    const mon = parseIso(prevKey);
+    const sun = addDays(mon, 6);
+    return {
+      key: prevKey,
+      label: `Minggu ke-${weekNumberOfMonth(mon)} · ${fmtLong(mon)} – ${fmtLong(sun)}`,
+      data: weeklyByStart[prevKey],
     };
-  }, [supabase, profile?.id, currentWeekKey]);
+  }, [weeklyByStart, currentWeekKey]);
 
   // Periode rentang bebas
   const range = useMemo(() => {
@@ -178,31 +203,111 @@ export default function ReportsPage() {
     [templates]
   );
 
-  const activeConfig = cardItems.find((c) => c.key === activeKey)?.config ?? DEFAULT_TEMPLATE;
-  // Mingguan: blok progres memakai isian minggu ini bila ada; tanpa isian, template dipakai apa adanya
+  // Pada tab Mingguan, setiap minggu dapat memiliki template pilihan, header, progres, dan kolomnya sendiri
+  const effectiveTemplateKey = tab === 'mingguan' && weekly?.templateKey ? weekly.templateKey : activeKey;
+  const activeConfig = cardItems.find((c) => c.key === effectiveTemplateKey)?.config ?? DEFAULT_TEMPLATE;
+  // Mingguan: header, progres, dan tata letak memakai pengaturan minggu ini bila ada; tanpa isian, template dasar dipakai
   const sheetConfig = tab === 'rentang' ? activeConfig : applyWeekly(activeConfig, weekly);
 
-  const saveWeekly = async (value: WeeklyProgress) => {
+  const persistWeekly = async (nextValue: WeeklyProgress, successMessage: string) => {
     if (!profile?.id) return;
     setSavingWeekly(true);
+    const payload = serializeWeeklyForDb(nextValue);
     const { error } = await supabase.from('report_weekly_progress').upsert(
       {
         user_id: profile.id,
         week_start: currentWeekKey,
-        progress: value.progress,
-        sections: value.sections,
+        progress: payload.progress,
+        sections: payload.sections,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'user_id,week_start' }
     );
     setSavingWeekly(false);
     if (error) {
-      toast.error(error.message, 'Progres minggu ini gagal disimpan');
-      return;
+      toast.error(error.message, 'Pengaturan minggu ini gagal disimpan');
+      return false;
     }
-    setWeekly(value);
-    setWeeklyEditing(false);
-    toast.success('Progres minggu ini disimpan. Minggu lain tidak berubah.');
+    setWeeklyByStart((prev) => ({ ...prev, [currentWeekKey]: nextValue }));
+    toast.success(successMessage);
+    return true;
+  };
+
+  const baseWeeklyForCurrent = (): WeeklyProgress => {
+    const base = weeklyFromTemplate(activeConfig);
+    if (!weekly) return base;
+    return {
+      ...base,
+      ...weekly,
+      progress: weekly.progress,
+      sections: weekly.sections,
+    };
+  };
+
+  const saveWeekly = async (value: WeeklyProgress) => {
+    const next: WeeklyProgress = {
+      ...baseWeeklyForCurrent(),
+      ...value,
+      hasProgress: true,
+    };
+    const ok = await persistWeekly(next, 'Progres minggu ini disimpan. Minggu lain tidak berubah.');
+    if (ok) setWeeklyEditing(null);
+  };
+
+  const resetWeeklyProgress = async () => {
+    const templateBase = weeklyFromTemplate(activeConfig);
+    const next: WeeklyProgress = {
+      ...baseWeeklyForCurrent(),
+      hasProgress: false,
+      progress: templateBase.progress,
+      sections: templateBase.sections,
+    };
+    const ok = await persistWeekly(next, 'Progres minggu ini dikembalikan ke bawaan template.');
+    if (ok) setWeeklyEditing(null);
+  };
+
+  const saveWeeklyHeader = async (headerCfg: WeeklyHeaderConfig) => {
+    const next: WeeklyProgress = {
+      ...baseWeeklyForCurrent(),
+      headerOverride: headerCfg,
+    };
+    const ok = await persistWeekly(next, 'Header minggu ini disimpan terpisah. Minggu lain tidak berubah.');
+    if (ok) setWeeklyEditing(null);
+  };
+
+  const resetWeeklyHeader = async () => {
+    const next: WeeklyProgress = {
+      ...baseWeeklyForCurrent(),
+      headerOverride: null,
+    };
+    const ok = await persistWeekly(next, 'Header minggu ini dikembalikan ke bawaan template.');
+    if (ok) setWeeklyEditing(null);
+  };
+
+  const saveWeeklyLayout = async (layoutCfg: WeeklyLayoutConfig) => {
+    const next: WeeklyProgress = {
+      ...baseWeeklyForCurrent(),
+      templateOverride: layoutCfg,
+    };
+    const ok = await persistWeekly(next, 'Kolom & tata letak minggu ini disimpan. Minggu lain tidak berubah.');
+    if (ok) setWeeklyEditing(null);
+  };
+
+  const resetWeeklyLayout = async () => {
+    const next: WeeklyProgress = {
+      ...baseWeeklyForCurrent(),
+      templateOverride: null,
+    };
+    const ok = await persistWeekly(next, 'Kolom & tata letak minggu ini dikembalikan ke bawaan template.');
+    if (ok) setWeeklyEditing(null);
+  };
+
+  const saveWeeklyTemplateKey = async (tplKey: string) => {
+    const next: WeeklyProgress = {
+      ...baseWeeklyForCurrent(),
+      templateKey: tplKey,
+    };
+    await persistWeekly(next, 'Template dasar untuk minggu ini diperbarui.');
   };
   const cloneDefault = (): TemplateConfig => JSON.parse(JSON.stringify(DEFAULT_TEMPLATE));
 
@@ -247,6 +352,7 @@ export default function ReportsPage() {
         profile,
         logs: periodLogs,
         daysCount: active.days.length,
+        days: active.days,
         periodText: tab === 'rentang' ? range.label : `${fmtLong(week.start)} – ${fmtLong(week.end)}`,
         kindText: tab === 'rentang' ? 'Rentang tanggal' : 'Mingguan',
         filename: `Laporan_Logbook_${nameSafe}_${startIso}_sd_${endIso}.docx`,
@@ -344,31 +450,134 @@ export default function ReportsPage() {
         )}
 
         {tab === 'mingguan' && (
-          <div className="kc-card-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-            <button type="button" className="kc-btn" onClick={() => shiftWeek(-1)} aria-label="Minggu sebelumnya">
-              <i className="fa-solid fa-chevron-left" aria-hidden="true"></i>
-            </button>
-            <span className="kc-small" style={{ fontWeight: 700 }}>{week.label}</span>
-            <button type="button" className="kc-btn" onClick={() => shiftWeek(1)} aria-label="Minggu berikutnya" disabled={toIso(week.start) > todayIso()}>
-              <i className="fa-solid fa-chevron-right" aria-hidden="true"></i>
-            </button>
-            <input type="date" value={anchor} max={todayIso()} onChange={(e) => e.target.value && setAnchor(e.target.value)} aria-label="Pilih tanggal dalam minggu" className="kc-small" />
-            <button
-              type="button"
-              className="kc-btn kc-btn-primary"
-              onClick={() => setWeeklyEditing(true)}
-              disabled={!weeklyReady || !profile}
-              title="Isi persentase, aktivitas, timeline, dan Update/PICA/Next Actions khusus minggu ini"
-            >
-              <i className="fa-solid fa-sliders" aria-hidden="true"></i> Atur progres minggu ini
-            </button>
-            <span className="kc-small kc-muted">
-              {!weeklyReady
-                ? 'Jalankan migrasi 20261206000000_report_weekly_progress.sql untuk menyimpan progres per minggu.'
-                : weekly
-                  ? 'Progres minggu ini sudah diatur.'
-                  : 'Minggu ini memakai isian template.'}
-            </span>
+          <div className="space-y-3">
+            <div className="kc-card-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <button type="button" className="kc-btn" onClick={() => shiftWeek(-1)} aria-label="Minggu sebelumnya">
+                <i className="fa-solid fa-chevron-left" aria-hidden="true"></i>
+              </button>
+              <span className="kc-small" style={{ fontWeight: 700 }}>{week.label}</span>
+              <button type="button" className="kc-btn" onClick={() => shiftWeek(1)} aria-label="Minggu berikutnya" disabled={toIso(week.start) > todayIso()}>
+                <i className="fa-solid fa-chevron-right" aria-hidden="true"></i>
+              </button>
+              <input type="date" value={anchor} max={todayIso()} onChange={(e) => e.target.value && setAnchor(e.target.value)} aria-label="Pilih tanggal dalam minggu" className="kc-small" />
+            </div>
+
+            {/* Panel Pengaturan Dinamis Per Minggu (Header terpisah, Progres, dan Template/Kolom) */}
+            <div className="rounded-2xl bg-[var(--surface-2)] border border-[var(--line-2)] p-3 flex flex-col gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <i className="fa-solid fa-calendar-week text-[#008187] text-xs" aria-hidden="true"></i>
+                  <span className="text-xs font-bold text-[var(--ink)]">Pengaturan Laporan Minggu Ini</span>
+                </div>
+                {!weeklyReady ? (
+                  <span className="text-[11px] text-amber-700 font-medium">
+                    Tabel progres mingguan belum aktif.
+                  </span>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="text-[11px] text-[var(--ink-2)] flex items-center gap-1.5">
+                      <span>Template dasar:</span>
+                      <select
+                        className="kc-small !py-1 !px-2 text-xs font-semibold"
+                        value={effectiveTemplateKey}
+                        disabled={savingWeekly || !profile}
+                        onChange={(e) => saveWeeklyTemplateKey(e.target.value)}
+                      >
+                        {cardItems.map((c) => (
+                          <option key={c.key} value={c.key}>{c.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      className="text-[11px] font-semibold text-[#008187] hover:underline cursor-pointer"
+                      onClick={() => setTab('template')}
+                    >
+                      Kelola template
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setWeeklyEditing('header')}
+                  disabled={!weeklyReady || !profile}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white border border-zinc-200 hover:border-[#008187] transition text-left cursor-pointer disabled:opacity-50"
+                  title="Atur Judul, Program Strategis, PIC, Deskripsi, dan Target khusus minggu ini"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#0f2629] flex items-center gap-1.5">
+                      <i className="fa-solid fa-heading text-[#008187] text-[11px]" aria-hidden="true"></i>
+                      <span>Header &amp; Judul</span>
+                    </div>
+                    <div className="text-[11px] text-zinc-500 truncate">
+                      {weekly?.headerOverride ? 'Diatur khusus minggu ini' : 'Mengikuti template dasar'}
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      weekly?.headerOverride ? 'bg-[#008187]/12 text-[#008187]' : 'bg-zinc-100 text-zinc-600'
+                    }`}
+                  >
+                    {weekly?.headerOverride ? 'Khusus' : 'Default'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setWeeklyEditing('progress')}
+                  disabled={!weeklyReady || !profile}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white border border-zinc-200 hover:border-[#008187] transition text-left cursor-pointer disabled:opacity-50"
+                  title="Atur persentase, aktivitas, timeline Target/Real, Update, PICA, dan Next Actions minggu ini"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#0f2629] flex items-center gap-1.5">
+                      <i className="fa-solid fa-bars-progress text-[#008187] text-[11px]" aria-hidden="true"></i>
+                      <span>Progres &amp; PICA</span>
+                    </div>
+                    <div className="text-[11px] text-zinc-500 truncate">
+                      {weekly && weekly.hasProgress !== false
+                        ? `Diatur (${weekly.progress.percent}%)`
+                        : 'Mengikuti template dasar'}
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      weekly && weekly.hasProgress !== false ? 'bg-[#008187]/12 text-[#008187]' : 'bg-zinc-100 text-zinc-600'
+                    }`}
+                  >
+                    {weekly && weekly.hasProgress !== false ? 'Khusus' : 'Default'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setWeeklyEditing('layout')}
+                  disabled={!weeklyReady || !profile}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white border border-zinc-200 hover:border-[#008187] transition text-left cursor-pointer disabled:opacity-50"
+                  title="Atur kolom tabel logbook, judul bagian, catatan kaki, dan tanda tangan khusus minggu ini"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#0f2629] flex items-center gap-1.5">
+                      <i className="fa-solid fa-table-columns text-[#008187] text-[11px]" aria-hidden="true"></i>
+                      <span>Kolom &amp; TTD</span>
+                    </div>
+                    <div className="text-[11px] text-zinc-500 truncate">
+                      {weekly?.templateOverride ? 'Diatur khusus minggu ini' : 'Mengikuti template dasar'}
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      weekly?.templateOverride ? 'bg-[#008187]/12 text-[#008187]' : 'bg-zinc-100 text-zinc-600'
+                    }`}
+                  >
+                    {weekly?.templateOverride ? 'Khusus' : 'Default'}
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -457,14 +666,55 @@ export default function ReportsPage() {
         />
       )}
 
-      {weeklyEditing && (
+      {weeklyEditing === 'header' && (
+        <WeeklyHeaderEditor
+          weekLabel={week.label}
+          days={week.days}
+          profile={profile}
+          periodText={`${fmtLong(week.start)} – ${fmtLong(week.end)}`}
+          initial={weekly?.headerOverride ?? weeklyHeaderFromTemplate(activeConfig)}
+          isCustom={!!weekly?.headerOverride}
+          hasPrevWeek={!!prevWeeklyEntry}
+          prevWeekLabel={prevWeeklyEntry?.label ?? null}
+          onCopyPrev={() => {
+            if (!prevWeeklyEntry) return null;
+            return prevWeeklyEntry.data.headerOverride ?? weeklyHeaderFromTemplate(activeConfig);
+          }}
+          onReset={resetWeeklyHeader}
+          saving={savingWeekly}
+          onSave={saveWeeklyHeader}
+          onClose={() => setWeeklyEditing(null)}
+        />
+      )}
+
+      {weeklyEditing === 'progress' && (
         <WeeklyProgressEditor
           weekLabel={week.label}
-          initial={weekly ?? weeklyFromTemplate(activeConfig)}
-          fromTemplate={!weekly}
+          days={week.days}
+          initial={weekly && weekly.hasProgress !== false ? weekly : weeklyFromTemplate(activeConfig)}
+          fromTemplate={!weekly || weekly.hasProgress === false}
+          hasPrevWeek={!!prevWeeklyEntry && prevWeeklyEntry.data.hasProgress !== false}
+          prevWeekLabel={prevWeeklyEntry?.label ?? null}
+          onCopyPrev={() => {
+            if (!prevWeeklyEntry) return null;
+            return { progress: prevWeeklyEntry.data.progress, sections: prevWeeklyEntry.data.sections };
+          }}
+          onReset={resetWeeklyProgress}
           saving={savingWeekly}
           onSave={saveWeekly}
-          onClose={() => setWeeklyEditing(false)}
+          onClose={() => setWeeklyEditing(null)}
+        />
+      )}
+
+      {weeklyEditing === 'layout' && (
+        <WeeklyLayoutEditor
+          weekLabel={week.label}
+          initial={weekly?.templateOverride ?? weeklyLayoutFromTemplate(activeConfig)}
+          isCustom={!!weekly?.templateOverride}
+          onReset={resetWeeklyLayout}
+          saving={savingWeekly}
+          onSave={saveWeeklyLayout}
+          onClose={() => setWeeklyEditing(null)}
         />
       )}
 

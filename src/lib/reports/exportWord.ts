@@ -24,6 +24,7 @@ import {
   CELL_OPTIONS,
   STATUS_OPTIONS,
   WEEKS,
+  resolveIdentityValue,
   type ColumnKey,
   type IdentitySource,
   type TemplateConfig,
@@ -157,23 +158,16 @@ function logo(img: { data: ArrayBuffer; w: number; h: number } | null, height: n
   ];
 }
 
-function headerValue(source: IdentitySource | undefined, value: string, profile: Profile | null, periodText: string, kindText: string) {
-  switch (source) {
-    case 'name':
-      return profile?.name || '–';
-    case 'division':
-      return profile?.division || '–';
-    case 'position':
-      return profile?.position || '–';
-    case 'mentor':
-      return profile?.mentor_name || '–';
-    case 'period':
-      return periodText;
-    case 'kind':
-      return kindText;
-    default:
-      return value || '–';
-  }
+function headerValue(
+  source: IdentitySource | undefined,
+  value: string,
+  profile: Profile | null,
+  periodText: string,
+  kindText: string,
+  days?: Date[]
+) {
+  if (source) return resolveIdentityValue(source, profile, periodText, kindText, days);
+  return value || '–';
 }
 
 function logCell(l: Logbook, key: ColumnKey, origin: string): string | Paragraph[] {
@@ -226,12 +220,13 @@ export type WordExportInput = {
   profile: Profile | null;
   logs: Logbook[];
   daysCount: number;
+  days?: Date[];
   periodText: string;
   kindText: string;
   filename: string;
 };
 
-export async function exportReportToWord({ config, profile, logs, daysCount, periodText, kindText, filename }: WordExportInput) {
+export async function exportReportToWord({ config, profile, logs, daysCount, days, periodText, kindText, filename }: WordExportInput) {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const [dana, kinra] = await Promise.all([
     loadImage('/images/logo/danantara-logo.png'),
@@ -268,7 +263,7 @@ export async function exportReportToWord({ config, profile, logs, daysCount, per
           h
             ? [
                 cell(h.label, { bold: true, color: 'FFFFFF', fill: GREY, width: 13 }),
-                cell(headerValue(h.source, h.value, profile, periodText, kindText), { width: 37 }),
+                cell(headerValue(h.source, h.value, profile, periodText, kindText, days), { width: 37 }),
               ]
             : [cell('', { span: 2, width: 50 })]
         ),

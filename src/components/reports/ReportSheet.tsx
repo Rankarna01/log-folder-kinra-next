@@ -8,9 +8,9 @@ import {
   DEFAULT_TEMPLATE,
   STATUS_OPTIONS,
   WEEKS,
+  resolveIdentityValue,
   type CellColor,
   type ColumnKey,
-  type IdentitySource,
   type TemplateConfig,
 } from '@/lib/reports/template';
 
@@ -47,23 +47,6 @@ type Props = {
   periodText: string;
   kindText: string;
 };
-
-function identityValue(source: IdentitySource, profile: Profile | null, periodText: string, kindText: string) {
-  switch (source) {
-    case 'name':
-      return profile?.name || '–';
-    case 'division':
-      return profile?.division || '–';
-    case 'position':
-      return profile?.position || '–';
-    case 'mentor':
-      return profile?.mentor_name || '–';
-    case 'period':
-      return periodText;
-    case 'kind':
-      return kindText;
-  }
-}
 
 function cellValue(l: Logbook, key: ColumnKey, onOpenAttachments?: (l: Logbook) => void): ReactNode {
   switch (key) {
@@ -325,7 +308,7 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
                   <FragmentPair
                     key={col}
                     label={item.label}
-                    value={item.source ? identityValue(item.source, profile, periodText, kindText) : item.value || '–'}
+                    value={item.source ? resolveIdentityValue(item.source, profile, periodText, kindText, days) : item.value || '–'}
                   />
                 ) : (
                   <td key={col} colSpan={2} />

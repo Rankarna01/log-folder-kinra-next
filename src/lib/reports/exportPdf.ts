@@ -61,14 +61,29 @@ export async function exportReportToPdf(
 
     // 2. Kumpulkan koordinat blok-blok konten untuk pemotongan cerdas
     const elementRect = element.getBoundingClientRect();
+    // Blok yang tidak boleh terbelah: baris logbook, pasangan Target/Real progres,
+    // baris header, poin bagian teks, judul bagian, tanda tangan, dan footer.
     const breakables = Array.from(
-      element.querySelectorAll<HTMLElement>('.rp-detail tbody tr, .rp-sign, .rp-foot')
+      element.querySelectorAll<HTMLElement>(
+        '.rp-detail tbody tr, .rp-pgroup, .rp-ident tr, .rp-pct, .rp-sec, .rp-side li, .rp-below li, .rp-legend, .rp-sign, .rp-foot'
+      )
     );
     const rowBounds = breakables.map((el) => {
       const r = el.getBoundingClientRect();
       return {
         top: r.top - elementRect.top,
         bottom: r.bottom - elementRect.top,
+      };
+    });
+
+    // Tabel yang bisa berlanjut ke halaman berikutnya: diberi garis tepi lagi di batas halaman
+    const tableBounds = Array.from(element.querySelectorAll<HTMLElement>('.rp-ptable, .rp-detail')).map((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        top: r.top - elementRect.top,
+        bottom: r.bottom - elementRect.top,
+        left: r.left - elementRect.left,
+        right: r.right - elementRect.left,
       };
     });
 
@@ -122,20 +137,18 @@ export async function exportReportToPdf(
       let curY = 0;
 
       while (curY < H) {
-        let targetEndY = curY + pageCanvasHeight;
+        const targetEndY = curY + pageCanvasHeight;
 
         if (targetEndY >= H) {
           slices.push({ startY: curY, endY: H });
           break;
         }
 
-        // Cari baris yang terpotong oleh targetEndY
+        // Cari semua blok yang terpotong oleh targetEndY, lalu potong di atas blok paling atas
         let splitY = targetEndY;
         for (const row of canvasRows) {
-          if (row.top > curY && row.top < targetEndY && row.bottom > targetEndY) {
-            // Hindari memotong baris di tengah; potong rapi di atas baris ini
-            splitY = Math.max(curY + 100, row.top - 2);
-            break;
+          if (row.top > curY + 100 && row.top < targetEndY && row.bottom > targetEndY) {
+            splitY = Math.min(splitY, row.top - 2);
           }
         }
 
@@ -159,6 +172,18 @@ export async function exportReportToPdf(
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, W, sliceHeight);
           ctx.drawImage(canvas, 0, startY, W, sliceHeight, 0, 0, W, sliceHeight);
+
+          // Tabel yang terpotong halaman: tutup dengan garis di bawah, dan buka lagi dengan garis di atas
+          ctx.fillStyle = '#bbbbbb';
+          const lineW = Math.max(2, Math.round(pixelRatio));
+          for (const t of tableBounds) {
+            const top = t.top * pixelRatio;
+            const bottom = t.bottom * pixelRatio;
+            const x = t.left * pixelRatio;
+            const w = (t.right - t.left) * pixelRatio;
+            if (i > 0 && top < startY && bottom > startY) ctx.fillRect(x, 0, w, lineW);
+            if (i < slices.length - 1 && top < endY && bottom > endY) ctx.fillRect(x, sliceHeight - lineW, w, lineW);
+          }
           const sliceImg = pageCanvas.toDataURL('image/png', 1.0);
           const sliceHeightMm = (sliceHeight * printWidth) / W;
           pdf.addImage(sliceImg, 'PNG', marginX, marginY, printWidth, sliceHeightMm, undefined, 'FAST');

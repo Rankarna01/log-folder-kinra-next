@@ -362,9 +362,8 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
                     ))}
                   </tr>
                 </thead>
-                <tbody>
-                  {tpl.progress.rows.map((r, i) => (
-                    <Fragment key={i}>
+                {tpl.progress.rows.map((r, i) => (
+                    <tbody key={i} className="rp-pgroup">
                       <tr>
                         <td rowSpan={2} className="b">{r.name}</td>
                         <td rowSpan={2} className="c">
@@ -381,9 +380,8 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
                           <td key={w} className="rp-cell" style={{ background: cellColor(r.real[w] ?? 'none') }} />
                         ))}
                       </tr>
-                    </Fragment>
+                    </tbody>
                   ))}
-                </tbody>
               </table>
               <div className="rp-legend">
                 {STATUS_OPTIONS.map((o) => (
@@ -740,13 +738,17 @@ export function ReportSheet({ config, profile, logs, days, periodText, kindText 
           .rp-preview-toolbar {
             display: none !important;
           }
-          .rp-detail thead {
+          .rp-detail thead, .rp-ptable thead {
             display: table-header-group !important;
+          }
+          .rp-pgroup {
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
           }
           .rp-sheet { padding-bottom: 22mm !important; }
           .rp-print-only { display: block !important; color: #0b6e6c !important; text-decoration: underline !important; font-size: 8.5px !important; margin-top: 2px; }
           .rp-footer { position: fixed !important; left: 0 !important; right: 0 !important; bottom: 0 !important; margin: 0 !important; padding: 0 8mm 3mm !important; background: #fff !important; }
-          .rp-detail tr, .rp-ident tr, .rp-ptable tr, .rp-side li, .rp-below li, .rp-sign, .rp-prog {
+          .rp-detail tr, .rp-ident tr, .rp-ptable tr, .rp-side li, .rp-below li, .rp-sign, .rp-pct {
             break-inside: avoid !important;
             page-break-inside: avoid !important;
           }
